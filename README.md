@@ -48,7 +48,8 @@ Edge has the best vertical tabs, but it's Chromium: a large app that uses more m
 <td>
 
 ### Vertical tabs and favorites
-- **Edge-style vertical tabs**: drag to reorder, pin, duplicate, move to a new window. **⌥⌘S** collapses them to icons, and you can drag the edge to resize.
+- **Edge-style layout**: tabs, toolbar and favorites share one translucent surface, and the page sits on a rounded card. The current tab is a raised card.
+- **Vertical tabs**: drag to reorder, pin, duplicate, move to a new window. **⌥⌘S** collapses them to icons, and you can drag the edge to resize.
 - A **favorites bar** with folders. **⌘D** adds the current page, and **Import from Microsoft Edge** reads your Edge favorites directly.
 - **Google** is the default search, with suggestions from open tabs, favorites and history.
 - **New windows** and **private windows** (**⇧⌘N**). Sign-in popups open as small windows, as they do in other browsers.
@@ -209,6 +210,7 @@ Tests/main.swift      Test runner (`make test`)
 
 **Tern** คือเบราว์เซอร์สำหรับ Mac ที่ใช้ **WebKit** (engine เดียวกับ Safari ที่มากับ macOS) จึงเบากว่า Chrome และ Edge ที่ต้องแบก Chromium มาทั้งตัว Tern มีแท็บแนวตั้งและ favorites แบบ Edge และมีฟีเจอร์ที่ปกติต้องลง extension เพิ่มมาให้ในตัว
 
+- **หน้าตาแบบ Edge**: แท็บ แถบเครื่องมือ และ favorites อยู่บนพื้นโปร่งแสงผืนเดียวกัน หน้าเว็บอยู่บนการ์ดมุมโค้ง และแท็บที่เลือกอยู่จะยกขึ้นเป็นการ์ด
 - **แท็บแนวตั้ง**: ลากเพื่อสลับลำดับ, Pin ได้, ย่อเหลือแค่ไอคอนด้วย ⌥⌘S
 - **Favorites bar** (⌘D) และ **Import from Microsoft Edge**
 - **Google** เป็นเครื่องมือค้นหาเริ่มต้น

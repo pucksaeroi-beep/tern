@@ -5,7 +5,6 @@ private let tabDragType = NSPasteboard.PasteboardType("local.tern.tab")
 /// Vertical tabs, like Edge: pinned tabs first, a header with collapse / new tab, drag to reorder.
 final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
     weak var browser: BrowserWindowController?
-    let effect = NSVisualEffectView()
     let table = NSTableView()
     let scroll = NSScrollView()
     let header = NSView()
@@ -21,15 +20,16 @@ final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
         collapseBtn = iconButton("sidebar.left", "Collapse tabs (⌥⌘S)", nil, #selector(BrowserWindowController.toggleCollapse), size: 14)
         newBtn = iconButton("plus", "New tab (⌘T)", nil, #selector(BrowserWindowController.newTab), size: 14)
         super.init(frame: .zero)
-        effect.material = .sidebar
-        effect.blendingMode = .behindWindow
-        effect.state = .followsWindowActiveState
-        addSubview(effect)
+        // The window's chrome (RootView) paints the sidebar background, so the sidebar, toolbar and favorites bar read as one surface.
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("tab"))
+        col.resizingMask = .autoresizingMask
         table.addTableColumn(col)
         table.headerView = nil
-        table.rowHeight = 34
-        table.intercellSpacing = NSSize(width: 0, height: 2)
+        // macOS 11 defaults to the "inset" style, which pads every row and pushed the tabs past the sidebar's right edge.
+        table.style = .plain
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.rowHeight = 36
+        table.intercellSpacing = NSSize(width: 0, height: 3)
         table.backgroundColor = .clear
         table.selectionHighlightStyle = .none
         table.dataSource = self
@@ -65,7 +65,6 @@ final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     override func layout() {
         super.layout()
-        effect.frame = bounds
         let w = bounds.width, h = bounds.height
         header.frame = NSRect(x: 0, y: h - headerHeight, width: w, height: headerHeight)
         if collapsed {
@@ -76,14 +75,15 @@ final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
             collapseBtn.frame = NSRect(x: w - 64, y: (headerHeight - 26) / 2 - 1, width: 28, height: 26)
             newBtn.frame = NSRect(x: w - 34, y: (headerHeight - 26) / 2 - 1, width: 28, height: 26)
         }
-        footer.frame = collapsed ? NSRect(x: (w - 34) / 2, y: 8, width: 34, height: 30) : NSRect(x: 8, y: 8, width: w - 16, height: 30)
+        footer.frame = collapsed ? NSRect(x: (w - 34) / 2, y: 8, width: 34, height: 30) : NSRect(x: 8, y: 8, width: w - 16, height: 32)
         expandBtn.isHidden = !collapsed
         expandBtn.frame = NSRect(x: (w - 34) / 2, y: 40, width: 34, height: 30)
         footer.title = collapsed ? "" : "  New tab"
         footer.imagePosition = collapsed ? .imageOnly : .imageLeading
-        let bottom: CGFloat = collapsed ? 76 : 44
-        scroll.frame = NSRect(x: 0, y: bottom, width: w, height: h - headerHeight - bottom)
-        table.tableColumns.first?.width = w
+        let bottom: CGFloat = collapsed ? 76 : 46
+        scroll.frame = NSRect(x: 0, y: bottom, width: w, height: h - headerHeight - bottom - 4)
+        table.frame.size.width = scroll.contentSize.width
+        table.tableColumns.first?.width = scroll.contentSize.width
     }
 
     func reload() {
@@ -190,7 +190,9 @@ final class TabCell: NSTableCellView {
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
         bg.wantsLayer = true
-        bg.layer?.cornerRadius = 7
+        bg.layer?.cornerRadius = 8
+        bg.layer?.shadowOffset = NSSize(width: 0, height: -1)
+        bg.layer?.shadowRadius = 2
         [bg, icon, title, close, badge, spinner].forEach(addSubview)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -213,16 +215,21 @@ final class TabCell: NSTableCellView {
         updateLook()
     }
 
+    /// Edge look: the selected tab is a raised card, hovered tabs get a faint wash.
     private func updateLook() {
-        let bg: NSColor = selected ? NSColor.labelColor.withAlphaComponent(0.11) : hover ? NSColor.labelColor.withAlphaComponent(0.055) : .clear
-        self.bg.layer?.backgroundColor = bg.cgColor
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let card = dark ? NSColor(white: 1, alpha: 0.13) : NSColor(white: 1, alpha: 0.95)
+        let wash = dark ? NSColor(white: 1, alpha: 0.06) : NSColor(white: 0, alpha: 0.05)
+        bg.layer?.backgroundColor = (selected ? card : hover ? wash : .clear).cgColor
+        bg.layer?.shadowColor = NSColor.black.cgColor
+        bg.layer?.shadowOpacity = selected ? (dark ? 0.35 : 0.12) : 0
         close.isHidden = collapsed || !(hover || selected) || (tab?.pinned ?? false)
     }
 
     override func layout() {
         super.layout()
         let h = bounds.height
-        let r = bounds.insetBy(dx: 6, dy: 0)
+        let r = bounds.insetBy(dx: 8, dy: 0)
         bg.frame = r
         let x0 = r.minX, W = r.maxX
         if collapsed {
@@ -249,6 +256,7 @@ final class TabCell: NSTableCellView {
         area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
         addTrackingArea(area!)
     }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateLook() }
     override func mouseEntered(with e: NSEvent) { hover = true; updateLook(); needsLayout = true }
     override func mouseExited(with e: NSEvent) { hover = false; updateLook(); needsLayout = true }
     override func otherMouseUp(with e: NSEvent) { if e.buttonNumber == 2 { doClose() } }

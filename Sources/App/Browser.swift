@@ -46,6 +46,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         root.addSubview(divider)
         divider.browser = self
         contentHost.wantsLayer = true
+        contentHost.layer?.cornerRadius = BrowserWindowController.cardRadius
+        contentHost.layer?.masksToBounds = true
+        contentHost.layer?.borderWidth = 0.5
+        root.cards = [contentHost]
         w.contentView = root
         if frame == nil { w.center() }
         if popup { w.setContentSize(rect.size) }
@@ -60,6 +64,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if app.scripted { root.solidBackground = true }
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    static let cardMargin: CGFloat = 8
+    static let cardRadius: CGFloat = 10
 
     var sidebarWidth: CGFloat {
         if isPopup { return 0 }
@@ -86,10 +93,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         favbar.isHidden = !showFav
         if showFav { favbar.frame = NSRect(x: mx, y: top - 28, width: mw, height: 28); top -= 28 }
         for ib in infobars { ib.frame = NSRect(x: mx, y: top - 36, width: mw, height: 36); top -= 36 }
-        contentHost.frame = NSRect(x: mx, y: 0, width: mw, height: max(0, top))
+        // The page sits on a rounded card inset from the chrome, like Edge with vertical tabs.
+        let m: CGFloat = (isPopup || full) ? 0 : BrowserWindowController.cardMargin
+        let cardRight = aw > 0 ? m / 2 : m
+        contentHost.layer?.cornerRadius = m > 0 ? BrowserWindowController.cardRadius : 0
+        contentHost.frame = NSRect(x: mx + (sidebar.collapsed || isPopup ? m : 0), y: m, width: max(0, mw - cardRight - (sidebar.collapsed || isPopup ? m : 0)), height: max(0, top - m))
         current?.webView?.frame = contentHost.bounds
         if let f = findBar { f.frame = NSRect(x: contentHost.frame.maxX - 372, y: top - 48, width: 360, height: 40) }
-        if let a = agent, !a.isHidden { a.frame = NSRect(x: b.width - aw, y: 0, width: aw, height: b.height) }
+        if let a = agent, !a.isHidden { a.frame = NSRect(x: b.width - aw + m / 2, y: m, width: aw - m - m / 2, height: b.height - 2 * m) }
         if !full && !isPopup { positionTrafficLights() }
     }
 
@@ -515,7 +526,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     // MARK: agent
 
     @objc func toggleAgent() {
-        if agent == nil { let a = AgentPanel(browser: self); agent = a; root.addSubview(a); a.isHidden = true }
+        if agent == nil { let a = AgentPanel(browser: self); agent = a; root.addSubview(a); root.cards.append(a); a.isHidden = true }
         agent!.isHidden.toggle()
         toolbar.agent.contentTintColor = agent!.isHidden ? .secondaryLabelColor : .controlAccentColor
         (toolbar.agent as? HoverButton)?.active = !agent!.isHidden
@@ -555,27 +566,47 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 }
 
-/// Lays out the window and paints the sidebar tint for private windows.
+/// Lays out the window and paints the chrome: one translucent surface behind the tabs, toolbar and favorites bar, with the page on a card.
 final class RootView: NSView {
     weak var browser: BrowserWindowController?
+    let chrome = NSVisualEffectView()
+    var cards: [NSView] = [] { didSet { styleCards() } }
     var privateTint = false { didSet { needsDisplay = true } }
-    var solidBackground = false
+    var solidBackground = false { didSet { chrome.isHidden = solidBackground; needsDisplay = true } }
     override var isFlipped: Bool { false }
-    override func layout() { super.layout(); browser?.layoutAll() }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        chrome.material = .sidebar
+        chrome.blendingMode = .behindWindow
+        chrome.state = .followsWindowActiveState
+        chrome.autoresizingMask = [.width, .height]
+        addSubview(chrome)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    var isDark: Bool { effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
+
+    override func layout() { chrome.frame = bounds; super.layout(); browser?.layoutAll() }
     override func draw(_ r: NSRect) {
-        NSColor.windowBackgroundColor.setFill(); bounds.fill()
-        if let b = browser {
-            if solidBackground {
-                (effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.16, alpha: 1) : NSColor(white: 0.93, alpha: 1)).setFill()
-                NSRect(x: 0, y: 0, width: b.sidebarWidth, height: bounds.height).fill()
-            }
-            if privateTint {
-                NSColor.systemPurple.withAlphaComponent(0.10).setFill()
-                NSRect(x: 0, y: 0, width: b.sidebarWidth, height: bounds.height).fill()
+        if solidBackground {
+            (isDark ? NSColor(white: 0.155, alpha: 1) : NSColor(white: 0.925, alpha: 1)).setFill(); bounds.fill()
+        }
+        if privateTint { NSColor.systemPurple.withAlphaComponent(isDark ? 0.16 : 0.10).setFill(); bounds.fill() }
+    }
+    func styleCards() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            for c in cards {
+                c.wantsLayer = true
+                c.layer?.cornerRadius = BrowserWindowController.cardRadius
+                c.layer?.masksToBounds = true
+                c.layer?.borderWidth = 0.5
+                c.layer?.borderColor = (isDark ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.12)).cgColor
+                c.layer?.backgroundColor = (isDark ? NSColor(white: 0.12, alpha: 1) : NSColor.white).cgColor
             }
         }
     }
-    override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); styleCards(); needsDisplay = true }
 }
 
 /// Drag the sidebar's edge to resize it.

@@ -107,7 +107,17 @@ enum Shooter {
             Snap.visible(wv) { img in
                 if let img = img {
                     let r = wv.convert(wv.bounds, to: nil)
+                    ctx.saveGState()
+                    // Keep the rounded corners of the card the page sits in.
+                    var a: NSView? = wv.superview
+                    while let v = a, (v.layer?.cornerRadius ?? 0) == 0 { a = v.superview }
+                    if let card = a, let rad = card.layer?.cornerRadius {
+                        let cr = card.convert(card.bounds, to: nil)
+                        ctx.addPath(CGPath(roundedRect: CGRect(x: cr.minX * scale, y: cr.minY * scale, width: cr.width * scale, height: cr.height * scale), cornerWidth: rad * scale, cornerHeight: rad * scale, transform: nil))
+                        ctx.clip()
+                    }
                     ctx.draw(img, in: CGRect(x: r.minX * scale, y: r.minY * scale, width: r.width * scale, height: r.height * scale))
+                    ctx.restoreGState()
                 }
                 step(k + 1)
             }

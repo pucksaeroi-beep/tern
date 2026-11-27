@@ -46,7 +46,8 @@ private func grid(_ rows: [[NSView]]) -> NSView {
 
 final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
     unowned let app: AppDelegate
-    private let tabs = NSTabView()
+    /// Toolbar-style panes like Safari's settings. (The old NSTabView strip drew white labels on a white bar in dark mode.)
+    private let tabs = NSTabViewController()
     private var mcpStatus = NSTextField(labelWithString: "")
     private var tokenField = NSTextField(labelWithString: "")
     private var showToken = false
@@ -60,16 +61,20 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
 
     init(app: AppDelegate) {
         self.app = app
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 560), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 540), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         w.title = "Tern Settings"
         w.isReleasedWhenClosed = false
+        w.toolbarStyle = .preference
         super.init(window: w)
-        tabs.addTabViewItem(item("General", general()))
-        tabs.addTabViewItem(item("Tabs", tabsPane()))
-        tabs.addTabViewItem(item("Passwords", passwords()))
-        tabs.addTabViewItem(item("AI & MCP", ai()))
-        tabs.addTabViewItem(item("Recording", recordingPane()))
-        w.contentView = tabs
+        tabs.tabStyle = .toolbar
+        tabs.canPropagateSelectedChildViewControllerTitle = false
+        tabs.addTabViewItem(item("General", "gearshape", general()))
+        tabs.addTabViewItem(item("Tabs", "sidebar.left", tabsPane()))
+        tabs.addTabViewItem(item("Passwords", "key", passwords()))
+        tabs.addTabViewItem(item("AI & MCP", "sparkles", ai()))
+        tabs.addTabViewItem(item("Recording", "record.circle", recordingPane()))
+        w.contentViewController = tabs
+        w.setContentSize(NSSize(width: 680, height: 540))
         w.center()
         NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: .ternActivity, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: .ternSettings, object: nil)
@@ -78,12 +83,21 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     required init?(coder: NSCoder) { fatalError() }
 
     func show(tab: String? = nil) {
-        if let t = tab, let i = tabs.tabViewItems.firstIndex(where: { $0.label == t }) { tabs.selectTabViewItem(at: i) }
+        if let t = tab, let i = tabs.tabViewItems.firstIndex(where: { $0.label == t }) { tabs.selectedTabViewItemIndex = i }
         showWindow(nil); window?.makeKeyAndOrderFront(nil)
         refresh()
     }
 
-    private func item(_ title: String, _ v: NSView) -> NSTabViewItem { let i = NSTabViewItem(identifier: title); i.label = title; i.view = v; return i }
+    private func item(_ title: String, _ symbol: String, _ v: NSView) -> NSTabViewItem {
+        let vc = NSViewController()
+        v.frame = NSRect(x: 0, y: 0, width: 680, height: 540)
+        vc.view = v
+        vc.preferredContentSize = NSSize(width: 680, height: 540)
+        let i = NSTabViewItem(viewController: vc)
+        i.label = title
+        i.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        return i
+    }
     private var s: Settings { get { Store.shared.settings } set { Store.shared.settings = newValue } }
 
     private func general() -> NSView {
@@ -145,8 +159,10 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         let copyCmd = NSButton(title: "Copy Claude Code command", target: self, action: #selector(copyCmd))
         let copyJSON = NSButton(title: "Copy JSON config", target: self, action: #selector(copyJSON))
         let models = [("Claude Code default", ""), ("Sonnet", "sonnet"), ("Opus", "opus"), ("Haiku (fastest, cheapest)", "haiku")]
-        activity.addTableColumn(col("time", "Time", 64)); activity.addTableColumn(col("client", "Client", 80)); activity.addTableColumn(col("tool", "Tool", 110))
-        activity.addTableColumn(col("target", "Target", 150)); activity.addTableColumn(col("result", "Result", 60)); activity.addTableColumn(col("ms", "ms", 44))
+        activity.addTableColumn(col("time", "Time", 58)); activity.addTableColumn(col("client", "Client", 70)); activity.addTableColumn(col("tool", "Tool", 100))
+        activity.addTableColumn(col("target", "Target", 120)); activity.addTableColumn(col("result", "Result", 52)); activity.addTableColumn(col("ms", "ms", 36))
+        activity.style = .plain
+        activity.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         activity.dataSource = self; activity.delegate = self
         activity.rowHeight = 18
         activity.usesAlternatingRowBackgroundColors = true

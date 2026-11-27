@@ -29,10 +29,6 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     override func layout() { super.layout(); web.frame = bounds.insetBy(dx: 0, dy: 0) }
-    override func draw(_ r: NSRect) {
-        NSColor.windowBackgroundColor.setFill(); bounds.fill()
-        NSColor.separatorColor.setFill(); NSRect(x: 0, y: 0, width: 1, height: bounds.height).fill()
-    }
 
     func focusInput() { emit(["type": "focus"]) }
 

@@ -62,6 +62,27 @@ test("address bar input") {
     eq(AddressInput.display(URL(string: "tern://newtab")), "")
 }
 
+test("title-bar buttons: click vs drag, collapsed tab peek text") {
+    check(!WindowDrag.isDrag(from: NSPoint(x: 10, y: 10), to: NSPoint(x: 12, y: 13)), "a small wobble is still a click")
+    check(WindowDrag.isDrag(from: NSPoint(x: 10, y: 10), to: NSPoint(x: 16, y: 10)), "moving 6pt drags the window")
+    eq(TabPeekText.site(URL(string: "https://www.github.com/trending"), asleep: false), "github.com")
+    eq(TabPeekText.site(URL(string: "https://news.ycombinator.com/"), asleep: true), "news.ycombinator.com · sleeping")
+    eq(TabPeekText.site(URL(string: "tern://guide"), asleep: false), "Tern")
+    eq(TabPeekText.site(nil, asleep: false), "New tab")
+}
+
+test("quick authenticator: code grouping and order") {
+    eq(OTPQuick.pretty("257819"), "257 819")
+    eq(OTPQuick.pretty("12345678"), "1234 5678")
+    eq(OTPQuick.pretty("------"), "--- ---")
+    let a = OTPEntry(issuer: "AWS", account: "x", secret: "JBSWY3DPEHPK3PXP")
+    let g = OTPEntry(issuer: "GitHub", account: "y", secret: "JBSWY3DPEHPK3PXP")
+    let m = OTPEntry(issuer: "Microsoft", account: "z", secret: "JBSWY3DPEHPK3PXP")
+    eq(OTPQuick.ordered([m, g, a], host: nil).map { $0.issuer }, ["AWS", "GitHub", "Microsoft"])
+    eq(OTPQuick.ordered([m, g, a], host: "github.com").map { $0.issuer }, ["GitHub", "AWS", "Microsoft"])
+    eq(OTPQuick.hue("GitHub"), OTPQuick.hue("github"), "stable hue")
+}
+
 test("host matching") {
     eq(HostMatch.normalize("https://www.GitHub.com/login"), "github.com")
     check(HostMatch.matches(page: "gist.github.com", saved: "github.com"), "subdomain fills")

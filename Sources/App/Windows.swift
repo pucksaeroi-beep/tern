@@ -315,7 +315,7 @@ final class WalletWindow: NSWindowController, NSTableViewDataSource, NSTableView
         table.allowsMultipleSelection = false
         table.doubleAction = #selector(copyMain)
         table.target = self
-        table.style = .inset
+        table.style = .plain
         let sc = NSScrollView(); sc.documentView = table; sc.hasVerticalScroller = true
         buttons.orientation = .horizontal; buttons.spacing = 8
         empty.textColor = .secondaryLabelColor; empty.alignment = .center

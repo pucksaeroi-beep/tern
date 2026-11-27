@@ -7,7 +7,7 @@ final class Toolbar: NSView {
     let address = AddressBox()
     let capture: HoverButton
     let recLabel = NSTextField(labelWithString: "")
-    let agent: NSButton, downloads: NSButton, moreBtn: NSButton
+    let agent: NSButton, downloads: NSButton, moreBtn: NSButton, codes: NSButton
     let progress = NSView()
     var leftInset: CGFloat = 0 { didSet { needsLayout = true } }
     private var progressValue: Double = 0
@@ -20,6 +20,7 @@ final class Toolbar: NSView {
         capture = iconButton("record.circle", "Capture & record", browser, #selector(BrowserWindowController.showCaptureMenu(_:)), size: 15) as! HoverButton
         agent = iconButton("sparkles", "Agent — chat with this page (⌘⇧A)", browser, #selector(BrowserWindowController.toggleAgent), size: 15)
         downloads = iconButton("arrow.down.circle", "Downloads", browser, #selector(BrowserWindowController.showDownloads(_:)), size: 15)
+        codes = iconButton("lock.shield", "Authenticator codes — click one to copy (⌥⌘O)", browser, #selector(BrowserWindowController.showCodes(_:)), size: 15)
         moreBtn = iconButton("ellipsis", "More", browser, #selector(BrowserWindowController.showMoreMenu(_:)), size: 15)
         super.init(frame: .zero)
         recLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
@@ -27,7 +28,8 @@ final class Toolbar: NSView {
         recLabel.isHidden = true
         progress.wantsLayer = true
         progress.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
-        [back, forward, reload, address, capture, recLabel, agent, downloads, moreBtn, progress].forEach(addSubview)
+        [back, forward, reload, address, capture, recLabel, codes, agent, downloads, moreBtn, progress].forEach(addSubview)
+        for b in [back, forward, reload, capture, codes, agent, downloads, moreBtn] { (b as? HoverButton)?.dragsWindow = true }
         address.browser = browser
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -46,6 +48,7 @@ final class Toolbar: NSView {
         moreBtn.frame = NSRect(x: r - 30, y: y, width: 30, height: 28); r -= 32
         if !downloads.isHidden { downloads.frame = NSRect(x: r - 30, y: y, width: 30, height: 28); r -= 32 }
         agent.frame = NSRect(x: r - 30, y: y, width: 30, height: 28); r -= 32
+        codes.frame = NSRect(x: r - 30, y: y, width: 30, height: 28); r -= 32
         if !recLabel.isHidden { recLabel.sizeToFit(); recLabel.frame = NSRect(x: r - recLabel.frame.width - 2, y: (h - 15) / 2, width: recLabel.frame.width, height: 15); r -= recLabel.frame.width + 4 }
         capture.frame = NSRect(x: r - 30, y: y, width: 30, height: 28); r -= 36
         address.frame = NSRect(x: x + 6, y: (h - 30) / 2, width: max(120, r - x - 6), height: 30)

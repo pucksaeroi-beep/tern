@@ -338,6 +338,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         updateToolbar()
     }
 
+    lazy var codes = CodesPopover(browser: self)
+    /// One click opens the codes, a second copies one.
+    @objc func showCodes(_ sender: Any?) {
+        window?.makeKeyAndOrderFront(nil)
+        codes.toggle(from: toolbar.codes)
+    }
+
     @objc func showDownloads(_ b: NSButton) {
         let p = NSPopover(); p.behavior = .transient; p.contentViewController = DownloadsView()
         p.show(relativeTo: b.bounds, of: b, preferredEdge: .maxY)
@@ -368,7 +375,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         add("Print…", #selector(printPage), "⌘P", "printer")
         m.addItem(.separator())
         add("History", #selector(showHistory), "⌘Y", "clock")
-        add("Passwords & Authenticator", #selector(AppDelegate.showWallet), "⌥⌘P", "key", target: app)
+        add("Passwords", #selector(AppDelegate.showWallet), "⌥⌘P", "key", target: app)
+        add("Authenticator Codes", #selector(showCodes(_:)), "⌥⌘O", "lock.shield")
         add(Store.shared.settings.showFavoritesBar ? "Hide Favorites Bar" : "Show Favorites Bar", #selector(toggleFavoritesBar), "⇧⌘B", "star")
         add(sidebar.collapsed ? "Expand Tabs" : "Collapse Tabs", #selector(toggleCollapse), "⌥⌘S", "sidebar.left")
         add("Web Inspector", #selector(inspect), "⌥⌘I", "hammer")

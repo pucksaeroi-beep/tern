@@ -12,7 +12,7 @@ final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
     let collapseBtn: NSButton
     let expandBtn = iconButton("sidebar.left", "Expand tabs (⌥⌘S)", nil, #selector(BrowserWindowController.toggleCollapse), size: 14)
     let newBtn: NSButton
-    var collapsed = false { didSet { table.reloadData(); needsLayout = true } }
+    var collapsed = false { didSet { TabPeek.shared.hide(); table.reloadData(); needsLayout = true } }
     var headerHeight: CGFloat = 40
 
     init(browser: BrowserWindowController) {
@@ -49,6 +49,7 @@ final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
         addSubview(header)
         collapseBtn.target = browser; newBtn.target = browser
         header.addSubview(collapseBtn); header.addSubview(newBtn)
+        for b in [collapseBtn, newBtn] { (b as? HoverButton)?.dragsWindow = true }
         footer.isBordered = false
         footer.image = sym("plus", 12)
         footer.imagePosition = .imageLeading
@@ -100,6 +101,7 @@ final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     @objc func clicked() {
         let r = table.clickedRow
+        TabPeek.shared.hide()
         if r >= 0 { browser?.select(r) }
     }
 
@@ -204,7 +206,9 @@ final class TabCell: NSTableCellView {
         title.stringValue = t.displayTitle
         title.textColor = t.isAsleep && !s ? .secondaryLabelColor : .labelColor
         title.font = .systemFont(ofSize: 13, weight: s ? .medium : .regular)
-        toolTip = t.displayTitle + (t.url.map { "\n" + $0.absoluteString } ?? "") + (t.isAsleep ? "\n(sleeping — reloads when you open it)" : "")
+        // Collapsed tabs show a peek card on hover instead of the slow system tooltip.
+        toolTip = c ? nil : t.displayTitle + (t.url.map { "\n" + $0.absoluteString } ?? "") + (t.isAsleep ? "\n(sleeping — reloads when you open it)" : "")
+        if hover && c { TabPeek.shared.show(for: t, at: self) }
         if t.recording { badge.image = sym("record.circle", 11); badge.contentTintColor = .systemRed }
         else if t.playing { badge.image = sym("speaker.wave.2.fill", 11); badge.contentTintColor = .secondaryLabelColor }
         else if t.pinned { badge.image = sym("pin.fill", 10); badge.contentTintColor = .tertiaryLabelColor }
@@ -257,9 +261,79 @@ final class TabCell: NSTableCellView {
         addTrackingArea(area!)
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateLook() }
-    override func mouseEntered(with e: NSEvent) { hover = true; updateLook(); needsLayout = true }
-    override func mouseExited(with e: NSEvent) { hover = false; updateLook(); needsLayout = true }
+    override func mouseEntered(with e: NSEvent) {
+        hover = true; updateLook(); needsLayout = true
+        if collapsed, let t = tab { TabPeek.shared.show(for: t, at: self) }
+    }
+    override func mouseExited(with e: NSEvent) { hover = false; updateLook(); needsLayout = true; TabPeek.shared.hide(from: self) }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window == nil { TabPeek.shared.hide(from: self) } }
     override func otherMouseUp(with e: NSEvent) { if e.buttonNumber == 2 { doClose() } }
 
     @objc func doClose() { if let t = tab { sidebar?.browser?.close(t) } }
+}
+
+/// Edge-style hover card for collapsed tabs: the page title and its site, right next to the icon.
+final class TabPeek {
+    static let shared = TabPeek()
+    let panel: NSPanel
+    private let title = NSTextField(labelWithString: "")
+    private let host = NSTextField(labelWithString: "")
+    private let icon = NSImageView()
+    private weak var owner: NSView?
+    private var pending: DispatchWorkItem?
+
+    private init() {
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 44), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.ignoresMouseEvents = true
+        panel.level = .popUpMenu
+        panel.title = "Tab Peek"
+        panel.isReleasedWhenClosed = false
+        let fx = NSVisualEffectView()
+        fx.material = .menu
+        fx.state = .active
+        fx.blendingMode = .behindWindow
+        fx.wantsLayer = true
+        fx.layer?.cornerRadius = 8
+        fx.layer?.masksToBounds = true
+        panel.contentView = fx
+        title.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        title.lineBreakMode = .byTruncatingTail
+        host.font = .systemFont(ofSize: 11)
+        host.textColor = .secondaryLabelColor
+        host.lineBreakMode = .byTruncatingMiddle
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        [icon, title, host].forEach(fx.addSubview)
+    }
+
+    func show(for t: Tab, at v: NSView) {
+        pending?.cancel()
+        owner = v
+        title.stringValue = t.displayTitle
+        host.stringValue = TabPeekText.site(t.url, asleep: t.isAsleep)
+        icon.image = t.favicon ?? (t.url?.scheme == "tern" ? NSApp.applicationIconImage : Favicons.placeholder(t.displayTitle))
+        title.sizeToFit(); host.sizeToFit()
+        let w = min(360, max(150, max(title.frame.width, host.frame.width) + 60)), h: CGFloat = 46
+        icon.frame = NSRect(x: 12, y: (h - 18) / 2, width: 18, height: 18)
+        title.frame = NSRect(x: 38, y: 24, width: w - 46, height: 16)
+        host.frame = NSRect(x: 38, y: 7, width: w - 46, height: 14)
+        let work = DispatchWorkItem { [weak self, weak v] in
+            guard let self = self, let v = v, let win = v.window, self.owner === v else { return }
+            let r = win.convertToScreen(v.convert(v.bounds, to: nil))
+            self.panel.appearance = win.effectiveAppearance
+            self.panel.setFrame(NSRect(x: r.maxX + 4, y: r.midY - h / 2, width: w, height: h), display: true)
+            self.panel.orderFront(nil)
+        }
+        pending = work
+        // A short delay, so sweeping the mouse down the strip doesn't flash every card.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (panel.isVisible ? 0 : 0.18), execute: work)
+    }
+
+    func hide(from v: NSView? = nil) {
+        if let v = v, owner !== v { return }
+        pending?.cancel(); owner = nil
+        panel.orderOut(nil)
+    }
 }

@@ -47,7 +47,7 @@ final class ScriptRunner {
         if let a = s["do"] as? String { act(a, s); return DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.next() } }
         if let p = s["shot"] as? String {
             let which = s["window"] as? String ?? "browser"
-            let win: NSWindow? = which == "browser" ? w?.window : NSApp.windows.first { $0.title.contains(which == "settings" ? "Settings" : "Passwords") && $0.isVisible }
+            let win: NSWindow? = which == "browser" ? w?.window : which == "peek" ? TabPeek.shared.panel : which == "codes" ? w?.codes.view.window : NSApp.windows.first { $0.title.contains(which == "settings" ? "Settings" : "Passwords") && $0.isVisible }
             guard let target = win else { print("no window for shot"); return go() }
             Shooter.shot(target) { img in
                 if let img = img, let d = Snap.png(img) { try? d.write(to: URL(fileURLWithPath: p)); print("shot", p, img.width, img.height) }
@@ -66,7 +66,10 @@ final class ScriptRunner {
         case "settings": app.showSettings()
         case "settings-ai": app.showAISettings()
         case "find": w?.showFind(); if let q = s["text"] as? String { w?.findBar?.field.stringValue = q; w?.findBar?.search() }
+        case "codes": w?.showCodes(nil)
         case "collapse": w?.toggleCollapse()
+        case "peek":
+            if let sb = w?.sidebar, let c = sb.table.view(atColumn: 0, row: s["row"] as? Int ?? 0, makeIfNecessary: false) as? TabCell { c.mouseEntered(with: NSEvent()) }
         case "private": app.newWindow(isPrivate: true)
         case "info": w?.info(s["text"] as? String ?? "", icon: s["icon"] as? String ?? "info.circle", buttons: [("Save", {}), ("Never for this site", {})], autoHide: nil)
         case "suggest": if let q = s["text"] as? String { w?.toolbar.address.focus(); w?.toolbar.address.field.stringValue = q; w?.toolbar.address.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification)) }

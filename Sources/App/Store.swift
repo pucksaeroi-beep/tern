@@ -227,7 +227,7 @@ final class Favicons {
     static func placeholder(_ title: String, size: CGFloat = 16) -> NSImage {
         let img = NSImage(size: NSSize(width: size, height: size))
         img.lockFocus()
-        let hue = CGFloat(abs(title.hashValue % 360)) / 360
+        let hue = CGFloat(OTPQuick.hue(title))
         NSColor(hue: hue, saturation: 0.45, brightness: 0.75, alpha: 1).setFill()
         NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: size, height: size), xRadius: size * 0.25, yRadius: size * 0.25).fill()
         let ch = String(title.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased()
@@ -311,6 +311,24 @@ class HoverButton: NSButton {
     }
     override func mouseEntered(with e: NSEvent) { hover = true }
     override func mouseExited(with e: NSEvent) { hover = false }
+    /// Toolbar buttons sit in the title bar: press and drag moves the window, a plain click still clicks.
+    var dragsWindow = false
+    override func mouseDown(with e: NSEvent) {
+        guard dragsWindow, isEnabled, let w = window else { return super.mouseDown(with: e) }
+        let start = NSEvent.mouseLocation, origin = w.frame.origin
+        var moving = false
+        highlight(true)
+        while let ev = w.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
+            let p = NSEvent.mouseLocation
+            if ev.type == .leftMouseUp {
+                highlight(false)
+                if !moving && bounds.contains(convert(ev.locationInWindow, from: nil)) { sendAction(action, to: target) }
+                return
+            }
+            if !moving && WindowDrag.isDrag(from: start, to: p) { moving = true; highlight(false) }
+            if moving { w.setFrameOrigin(NSPoint(x: origin.x + p.x - start.x, y: origin.y + p.y - start.y)) }
+        }
+    }
     override func draw(_ r: NSRect) {
         if (hover && isEnabled) || active {
             (active ? NSColor.controlAccentColor.withAlphaComponent(0.18) : NSColor.labelColor.withAlphaComponent(0.08)).setFill()

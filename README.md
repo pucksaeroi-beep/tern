@@ -48,8 +48,8 @@ Edge has the best vertical tabs, but it's Chromium: a large app that uses more m
 <td>
 
 ### Vertical tabs and favorites
-- **Edge-style layout**: tabs, toolbar and favorites share one translucent surface, and the page sits on a rounded card. The current tab is a raised card.
-- **Vertical tabs**: drag to reorder, pin, duplicate, move to a new window. **⌥⌘S** collapses them to icons, and you can drag the edge to resize.
+- **Edge-style layout**: tabs, toolbar and favorites share one translucent surface, and the page sits on a rounded card. The current tab is a raised card. Press and drag any toolbar button to move the window; a plain click still clicks it.
+- **Vertical tabs**: drag to reorder, pin, duplicate, move to a new window. **⌥⌘S** collapses them to icons; hover an icon to see the page title and site. Drag the edge to resize.
 - A **favorites bar** with folders. **⌘D** adds the current page, and **Import from Microsoft Edge** reads your Edge favorites directly.
 - **Google** is the default search, with suggestions from open tabs, favorites and history.
 - **New windows** and **private windows** (**⇧⌘N**). Sign-in popups open as small windows, as they do in other browsers.
@@ -63,12 +63,12 @@ Edge has the best vertical tabs, but it's Chromium: a large app that uses more m
 - Both times can be changed in Settings → Tabs. Your tabs come back on the next launch.
 
 </td><td><img src="docs/screenshots/collapsed.png" alt="Collapsed tabs and the save-password bar" /></td></tr>
-<tr><td><img src="docs/screenshots/passwords.png" alt="Saved passwords" /><br/><img src="docs/screenshots/authenticator.png" alt="Authenticator codes" /></td>
+<tr><td><img src="docs/screenshots/passwords.png" alt="Saved passwords" /><br/><img src="docs/screenshots/codes.png" alt="Quick authenticator codes" width="366" /></td>
 <td>
 
 ### Passwords and authenticator
 - **Save passwords** when you sign in, including two-step logins. Tern **fills them in** next time and can **suggest a strong password** on sign-up forms.
-- A built-in **authenticator** for TOTP 2FA codes. Add an account by scanning the QR code on the current page or from an image, or by pasting a setup key or `otpauth://` link. Codes fill in on the site.
+- A built-in **authenticator** for TOTP 2FA codes, **two clicks from any page**: click the shield in the toolbar (or press ⌥⌘O), then click a code. It's copied, and filled in when the page asks for one. Accounts for the current site come first. Add an account by scanning the QR code on the current page or from an image, or by pasting a setup key or `otpauth://` link. Codes fill in on the site.
 - **Import** passwords from an Edge, Chrome, Firefox or Safari CSV (Safari's file brings 2FA codes too). Showing a password requires Touch ID.
 - Everything is encrypted with AES-GCM on your Mac, the key is kept in your Keychain, and none of it is ever shared with AI.
 
@@ -146,7 +146,7 @@ The tools come in three levels:
 | ⌘F · ⌘G | Find · next match | ⌘+ ⌘− ⌘0 | Zoom (remembered per site) |
 | ⇧⌘A | Agent panel | ⇧⌘E · ⌥⇧⌘C | Export / copy Markdown |
 | ⌥⌘4 · ⌥⌘5 | Screenshot · full page | ⌥⌘6 · ⌥⌘7 · ⌥⌘8 | Record tab · scroll · screen |
-| ⌥⌘P · ⌥⌘O | Passwords · authenticator | ⌥⌘I | Web Inspector |
+| ⌥⌘P · ⌥⌘O | Passwords · authenticator codes | ⌥⌘I | Web Inspector |
 
 The in-app **Guide** (Help → Tern Guide) explains every feature in Thai and English.
 
@@ -195,6 +195,7 @@ Sources/App/          AppKit app
   Agent.swift         Agent panel + `claude -p` runner (stream-json)
   Automation.swift    MCP tool implementations
   Windows.swift       Settings, Passwords & Authenticator
+  Codes.swift         Quick authenticator popover (toolbar shield, ⌥⌘O)
   Web.swift           Shared WebKit setup, isolated script world, tern:// pages
 Resources/web/        content.js (page helper), new tab, history, guide, agent UI, vendor libs
 Tests/main.swift      Test runner (`make test`)
@@ -210,8 +211,8 @@ Tests/main.swift      Test runner (`make test`)
 
 **Tern** คือเบราว์เซอร์สำหรับ Mac ที่ใช้ **WebKit** (engine เดียวกับ Safari ที่มากับ macOS) จึงเบากว่า Chrome และ Edge ที่ต้องแบก Chromium มาทั้งตัว Tern มีแท็บแนวตั้งและ favorites แบบ Edge และมีฟีเจอร์ที่ปกติต้องลง extension เพิ่มมาให้ในตัว
 
-- **หน้าตาแบบ Edge**: แท็บ แถบเครื่องมือ และ favorites อยู่บนพื้นโปร่งแสงผืนเดียวกัน หน้าเว็บอยู่บนการ์ดมุมโค้ง และแท็บที่เลือกอยู่จะยกขึ้นเป็นการ์ด
-- **แท็บแนวตั้ง**: ลากเพื่อสลับลำดับ, Pin ได้, ย่อเหลือแค่ไอคอนด้วย ⌥⌘S
+- **หน้าตาแบบ Edge**: แท็บ แถบเครื่องมือ และ favorites อยู่บนพื้นโปร่งแสงผืนเดียวกัน หน้าเว็บอยู่บนการ์ดมุมโค้ง และแท็บที่เลือกอยู่จะยกขึ้นเป็นการ์ด กดปุ่มบนแถบเครื่องมือค้างแล้วลากเพื่อย้ายหน้าต่างได้
+- **แท็บแนวตั้ง**: ลากเพื่อสลับลำดับ, Pin ได้, ย่อเหลือแค่ไอคอนด้วย ⌥⌘S และเอาเมาส์ชี้ที่ไอคอนเพื่อดูชื่อหน้าและชื่อเว็บ
 - **Favorites bar** (⌘D) และ **Import from Microsoft Edge**
 - **Google** เป็นเครื่องมือค้นหาเริ่มต้น
 - **หน้าต่างใหม่** และ **หน้าต่าง Private** ใช้ได้ตามปกติ
@@ -225,7 +226,7 @@ Tests/main.swift      Test runner (`make test`)
   - อัดทั้งจอ (⌥⌘8)
 - **Export หน้าเว็บเป็น .md** (⇧⌘E) ดึงเฉพาะเนื้อหาหลัก โดยตาราง โค้ด และลิงก์ยังอยู่ครบ
 - **รหัสผ่าน**: บันทึกและกรอกให้อัตโนมัติ, สร้างรหัสที่แข็งแรงให้, import CSV จาก Edge ได้ ข้อมูลเข้ารหัสไว้ในเครื่องและไม่ถูกส่งให้ AI
-- **Authenticator (2FA)**: สแกน QR จากหน้าเว็บได้เลย และกรอกโค้ดให้อัตโนมัติ
+- **Authenticator (2FA)**: โค้ด 6 หลักที่เปลี่ยนทุก 30 วินาที ใช้แค่ 2 คลิก คือกดไอคอนโล่บนแถบเครื่องมือ (หรือ ⌥⌘O) แล้วคลิกที่โค้ด โค้ดจะถูกคัดลอกพร้อม paste และถ้าหน้าเว็บกำลังขอโค้ด Tern จะกรอกให้เลย บัญชีของเว็บที่เปิดอยู่จะขึ้นก่อน เพิ่มบัญชีได้ด้วยการสแกน QR จากหน้าเว็บ
 - **Agent (⇧⌘A)**: แชทกับหน้าที่เปิดอยู่ โดยใช้ Claude Code ที่ล็อกอินไว้แล้วแบบเดียวกับ Kestrel จึงไม่ต้องใส่ API key ส่งเนื้อหาหน้าครั้งเดียวเพื่อประหยัด token และสั่งให้คลิกหรือพิมพ์บนหน้าให้ได้
 - **MCP ในตัว** สำหรับ AI: ปิดไว้เป็นค่าเริ่มต้น เปิดได้ใน Settings → AI & MCP
   - ใช้ token และกำหนดสิทธิ์ได้ (Read หรือ Read & control) และตั้งให้ถามก่อนทุก action ได้

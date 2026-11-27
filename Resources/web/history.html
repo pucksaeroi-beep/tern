@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>History</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  main { width: min(820px, 94vw); margin: 34px auto 60px; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+  h1 { font-size: 24px; margin: 0; letter-spacing: -.01em; flex: 1; }
+  #q { width: 280px; height: 34px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); padding: 0 12px; outline: none; }
+  #q:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  h2 { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: 22px 10px 6px; }
+  .day { background: var(--card); border-radius: 12px; box-shadow: var(--shadow); overflow: hidden; }
+  .row { display: grid; grid-template-columns: 56px 20px 1fr auto 28px; gap: 10px; align-items: center; padding: 7px 10px; border-top: 1px solid var(--line); }
+  .row:first-child { border-top: 0; }
+  .row:hover { background: var(--hover); }
+  .t { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .row img { width: 16px; height: 16px; }
+  .ttl { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); }
+  .host { color: var(--faint); font-size: 12px; max-width: 220px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .x { border: 0; background: none; cursor: pointer; color: var(--faint); border-radius: 6px; width: 24px; height: 24px; }
+  .x:hover { background: var(--hover); color: var(--text); }
+  .empty { text-align: center; color: var(--faint); margin-top: 60px; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>History</h1><input id="q" type="search" placeholder="Search history" autofocus><button class="btn" id="clear">Clear all…</button></header>
+  <div id="list"></div>
+</main>
+<script>
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const list = document.getElementById('list');
+async function load(q) {
+  const items = await (await fetch('/api/history?q=' + encodeURIComponent(q || ''))).json();
+  list.innerHTML = '';
+  if (!items.length) { list.innerHTML = `<p class="empty">${q ? 'Nothing matches.' : 'No history yet.'}</p>`; return; }
+  const days = new Map();
+  for (const it of items) {
+    const d = new Date(it.last * 1000);
+    const key = d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    if (!days.has(key)) days.set(key, []);
+    days.get(key).push(it);
+  }
+  for (const [day, its] of days) {
+    const h = document.createElement('h2'); h.textContent = day; list.appendChild(h);
+    const box = document.createElement('div'); box.className = 'day';
+    for (const it of its) {
+      let host = ''; try { host = new URL(it.url).host; } catch (e) {}
+      const r = document.createElement('div'); r.className = 'row';
+      r.innerHTML = `<span class="t">${new Date(it.last * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+        <img src="https://${esc(host)}/favicon.ico" onerror="this.style.visibility='hidden'">
+        <a class="ttl" href="${esc(it.url)}" title="${esc(it.url)}">${esc(it.title || it.url)}</a><span class="host">${esc(host)}</span>
+        <button class="x" title="Remove">✕</button>`;
+      r.querySelector('.x').onclick = async () => { await fetch('/api/history/delete?url=' + encodeURIComponent(it.url)); r.remove(); };
+      box.appendChild(r);
+    }
+    list.appendChild(box);
+  }
+}
+let t = 0;
+document.getElementById('q').oninput = (e) => { clearTimeout(t); t = setTimeout(() => load(e.target.value), 150); };
+document.getElementById('clear').onclick = async () => { if (confirm('Clear all browsing history? Passwords, cookies and favorites are kept.')) { await fetch('/api/history/clear'); load(''); } };
+load('');
+</script>
+</body>
+</html>

@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<title>Tern Guide</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { display: grid; grid-template-columns: 230px 1fr; min-height: 100vh; }
+  nav { position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 26px 14px; border-right: 1px solid var(--line); }
+  nav b { display: block; font-size: 18px; margin: 0 8px 14px; }
+  nav a { display: block; padding: 5px 9px; border-radius: 7px; color: var(--text); font-size: 13px; }
+  nav a:hover { background: var(--hover); text-decoration: none; }
+  .lang { display: flex; gap: 4px; margin: 0 8px 16px; }
+  .lang button { flex: 1; border: 1px solid var(--line); background: var(--card); border-radius: 7px; padding: 3px; cursor: pointer; font-size: 12px; }
+  .lang button.on { background: var(--accent); color: #fff; border-color: transparent; }
+  main { padding: 34px 44px 80px; max-width: 860px; }
+  h1 { font-size: 28px; margin: 0 0 6px; letter-spacing: -.01em; }
+  h2 { font-size: 19px; margin: 40px 0 10px; padding-top: 6px; }
+  section { scroll-margin-top: 16px; }
+  .card { background: var(--card); border-radius: 12px; box-shadow: var(--shadow); padding: 14px 18px; margin: 10px 0; }
+  ul { padding-left: 20px; } li { margin: 4px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  td { border-top: 1px solid var(--line); padding: 6px 8px; vertical-align: top; }
+  td:first-child { white-space: nowrap; width: 150px; }
+  .tip { background: var(--accent-soft); border-radius: 10px; padding: 10px 14px; margin: 10px 0; font-size: 13px; }
+  [data-l] { display: none; } body.th [data-l=th], body.en [data-l=en] { display: revert; }
+  pre { background: var(--code); padding: 10px 12px; border-radius: 8px; overflow-x: auto; font-size: 12px; }
+</style>
+</head>
+<body class="th">
+<nav>
+  <b>Tern Guide</b>
+  <div class="lang"><button id="th" class="on">ไทย</button><button id="en">English</button></div>
+  <a href="#tabs"><span data-l="th">แท็บแนวตั้ง</span><span data-l="en">Vertical tabs</span></a>
+  <a href="#fav"><span data-l="th">Favorites</span><span data-l="en">Favorites</span></a>
+  <a href="#search"><span data-l="th">ค้นหา & address bar</span><span data-l="en">Search & address bar</span></a>
+  <a href="#pw"><span data-l="th">รหัสผ่าน</span><span data-l="en">Passwords</span></a>
+  <a href="#otp"><span data-l="th">Authenticator</span><span data-l="en">Authenticator</span></a>
+  <a href="#cap"><span data-l="th">จับภาพ & อัดวิดีโอ</span><span data-l="en">Capture & record</span></a>
+  <a href="#md"><span data-l="th">Export เป็น Markdown</span><span data-l="en">Export Markdown</span></a>
+  <a href="#agent"><span data-l="th">Agent (คุยกับหน้าเว็บ)</span><span data-l="en">Agent</span></a>
+  <a href="#mcp"><span data-l="th">MCP สำหรับ AI</span><span data-l="en">MCP for AI</span></a>
+  <a href="#windows"><span data-l="th">หน้าต่าง & Private</span><span data-l="en">Windows & private</span></a>
+  <a href="#memory"><span data-l="th">ทำไมถึงเบา</span><span data-l="en">Why it's light</span></a>
+  <a href="#keys"><span data-l="th">คีย์ลัด</span><span data-l="en">Shortcuts</span></a>
+  <a href="#data"><span data-l="th">ข้อมูลเก็บที่ไหน</span><span data-l="en">Where data lives</span></a>
+</nav>
+<main>
+  <h1>Tern</h1>
+  <p class="muted"><span data-l="th">เบราว์เซอร์สำหรับ Mac ที่ใช้ WebKit (engine เดียวกับ Safari) มีแท็บแนวตั้งแบบ Edge, ตัวอัดหน้าจอ, รหัสผ่าน + Authenticator และ AI ในตัว</span><span data-l="en">A Mac browser on WebKit (Safari's engine) with Edge-style vertical tabs, built-in recording, passwords + authenticator, and AI built in.</span></p>
+
+  <section id="tabs"><h2><span data-l="th">แท็บแนวตั้ง</span><span data-l="en">Vertical tabs</span></h2>
+  <div class="card"><ul data-l="th">
+    <li>แท็บอยู่ด้านซ้าย ลากเพื่อสลับลำดับ คลิกขวาเพื่อ Pin, Duplicate, ย้ายไปหน้าต่างใหม่, ปิดแท็บอื่น ๆ</li>
+    <li>ย่อแถบแท็บเหลือแต่ไอคอน: ปุ่ม <kbd>⌥⌘S</kbd> หรือปุ่มมุมบนซ้าย, ลากขอบเพื่อปรับความกว้าง</li>
+    <li><b>Sleeping tabs</b>: แท็บที่อยู่เบื้องหลังเกิน 30 นาทีจะถูกพักเพื่อคืน RAM (ไอคอนจาง ๆ) และโหลดใหม่เมื่อคลิก</li>
+    <li><b>ปิดอัตโนมัติ</b>: แท็บที่ไม่ได้เปิดดูเกิน 8 ชั่วโมงจะถูกปิดเอง (ยกเว้นแท็บที่ Pin, กำลังเล่นเสียง หรือกำลังอัด) แจ้งเตือนพร้อมปุ่ม Reopen และเปิดคืนได้จาก History → Recently Closed หรือ <kbd>⇧⌘T</kbd>. ปรับเวลาได้ใน Settings → Tabs</li>
+  </ul><ul data-l="en">
+    <li>Tabs live on the left. Drag to reorder; right-click to pin, duplicate, move to a new window, or close others.</li>
+    <li>Collapse the tab bar to icons with <kbd>⌥⌘S</kbd>; drag its edge to resize.</li>
+    <li><b>Sleeping tabs</b>: background tabs unused for 30 minutes are unloaded to free memory (dimmed) and reload when you click them.</li>
+    <li><b>Auto-close</b>: tabs you haven't looked at for 8 hours close by themselves (not pinned tabs, tabs playing sound or being recorded). A bar offers Reopen; History → Recently Closed or <kbd>⇧⌘T</kbd> bring them back. Change it in Settings → Tabs.</li>
+  </ul></div></section>
+
+  <section id="fav"><h2>Favorites</h2>
+  <div class="card"><ul data-l="th">
+    <li><kbd>⌘D</kbd> หรือรูปดาวใน address bar เพื่อเพิ่ม/ลบ, แสดงใน favorites bar ใต้ address bar (<kbd>⇧⌘B</kbd> เปิด/ปิด) และในหน้า New Tab</li>
+    <li>คลิกขวาที่ bar: แก้ชื่อ/URL, ลบ, สร้างโฟลเดอร์, <b>Import from Microsoft Edge</b> (อ่านไฟล์ Bookmarks ของ Edge โดยตรง)</li>
+    <li><kbd>⌘</kbd>+คลิก เปิดในแท็บใหม่, โฟลเดอร์มีเมนู “Open All in Tabs”</li>
+  </ul><ul data-l="en">
+    <li><kbd>⌘D</kbd> or the star adds/removes a favorite. Favorites show in the bar under the address bar (<kbd>⇧⌘B</kbd>) and on the New Tab page.</li>
+    <li>Right-click the bar to edit, delete, make folders, or <b>Import from Microsoft Edge</b> (reads Edge's Bookmarks file).</li>
+    <li><kbd>⌘</kbd>-click opens in a new tab; folders have “Open All in Tabs”.</li>
+  </ul></div></section>
+
+  <section id="search"><h2><span data-l="th">ค้นหา & address bar</span><span data-l="en">Search & address bar</span></h2>
+  <div class="card"><ul data-l="th">
+    <li>Google เป็นค่าเริ่มต้น (เปลี่ยนเป็น Bing/DuckDuckGo ได้ใน Settings) พิมพ์คำค้นหรือ URL แล้ว Enter, <kbd>⌥</kbd>+Enter เปิดในแท็บใหม่</li>
+    <li>รายการแนะนำ: แท็บที่เปิดอยู่ (Switch to tab), favorites, history และคำแนะนำจาก Google</li>
+    <li>ไอคอนกุญแจ = มีรหัสผ่าน/โค้ด 2FA สำหรับเว็บนี้, ตัวเลข % = ซูมอยู่ (คลิกเพื่อรีเซ็ต) เว็บจำระดับซูมแยกตามโดเมน</li>
+  </ul><ul data-l="en">
+    <li>Google by default (Bing or DuckDuckGo in Settings). Type words or a URL; <kbd>⌥</kbd>-Enter opens a new tab.</li>
+    <li>Suggestions: open tabs (Switch to tab), favorites, history, and Google suggestions.</li>
+    <li>The key icon means saved logins or codes for this site; a % chip means the page is zoomed (click to reset). Zoom is remembered per site.</li>
+  </ul></div></section>
+
+  <section id="pw"><h2><span data-l="th">รหัสผ่าน</span><span data-l="en">Passwords</span></h2>
+  <div class="card"><ul data-l="th">
+    <li>ล็อกอินเว็บไหน Tern จะถาม “Save password?” (มีปุ่ม Never for this site) รองรับหน้า login 2 ขั้นแบบ Google/Microsoft</li>
+    <li>ครั้งต่อไปกรอกให้อัตโนมัติถ้ามีบัญชีเดียว ถ้ามีหลายบัญชีกดไอคอนกุญแจเพื่อเลือก</li>
+    <li>หน้า Sign up: กดกุญแจ → “Suggest a strong password” สร้างรหัสยาก ๆ กรอกและคัดลอกให้</li>
+    <li>ดู/คัดลอก/ลบ: Tools → Passwords (<kbd>⌥⌘P</kbd>) ต้องยืนยันด้วย Touch ID หรือรหัส Mac ก่อนเห็นรหัส</li>
+    <li>ย้ายจาก Edge: edge://settings/passwords → ⋯ → Export passwords แล้ว Tools → Import Passwords from CSV (รองรับ Chrome/Firefox/Safari ด้วย, CSV ของ Safari นำโค้ด 2FA มาด้วย)</li>
+  </ul><ul data-l="en">
+    <li>When you sign in, Tern offers “Save password?” (or Never for this site). Two-step logins (Google, Microsoft) work.</li>
+    <li>Next time it fills automatically when there's one account; with several, pick one from the key icon.</li>
+    <li>Sign-up forms: key icon → “Suggest a strong password” fills and copies one.</li>
+    <li>Manage in Tools → Passwords (<kbd>⌥⌘P</kbd>). Showing a password needs Touch ID or your Mac password.</li>
+    <li>From Edge: edge://settings/passwords → ⋯ → Export passwords, then Tools → Import Passwords from CSV (Chrome, Firefox, Safari too; Safari's file brings 2FA codes).</li>
+  </ul>
+  <div class="tip"><span data-l="th">ข้อมูลเข้ารหัส AES-GCM เก็บในเครื่อง กุญแจอยู่ใน Keychain และ <b>ไม่เคยถูกส่งให้ AI/MCP</b> หลังอัปเดตแอปครั้งแรก macOS อาจถามสิทธิ์ Keychain ให้กด Always Allow</span><span data-l="en">Encrypted with AES-GCM on this Mac, key in your Keychain, and <b>never shared with AI/MCP</b>. After an update macOS may ask once for Keychain access — choose Always Allow.</span></div></div></section>
+
+  <section id="otp"><h2>Authenticator (2FA)</h2>
+  <div class="card"><ul data-l="th">
+    <li>Tools → Authenticator (<kbd>⌥⌘O</kbd>) แสดงโค้ด 6 หลักพร้อมเวลานับถอยหลัง ดับเบิลคลิกเพื่อคัดลอก</li>
+    <li>เพิ่มบัญชี: เปิดหน้าเว็บที่โชว์ QR แล้วกด <b>Scan QR on Page</b>, หรือ Scan QR Image (ไฟล์/คลิปบอร์ด), หรือวาง setup key / ลิงก์ otpauth://</li>
+    <li>หน้าเว็บที่ถามโค้ด: Tern กรอกให้อัตโนมัติถ้าชื่อบริการตรงกับเว็บ หรือกดไอคอนกุญแจเลือกโค้ด</li>
+  </ul><ul data-l="en">
+    <li>Tools → Authenticator (<kbd>⌥⌘O</kbd>) shows 6-digit codes with a countdown; double-click copies.</li>
+    <li>Add an account: open the page showing the QR code and click <b>Scan QR on Page</b>, or Scan QR Image (file or clipboard), or paste a setup key / otpauth:// link.</li>
+    <li>When a site asks for a code, Tern fills it if the service name matches the site, or pick it from the key icon.</li>
+  </ul></div></section>
+
+  <section id="cap"><h2><span data-l="th">จับภาพ & อัดวิดีโอ</span><span data-l="en">Capture & record</span></h2>
+  <div class="card"><table>
+    <tr><td><kbd>⌥⌘4</kbd></td><td><span data-l="th">Screenshot ส่วนที่เห็น (คัดลอกไว้ด้วย)</span><span data-l="en">Screenshot of the visible area (also copied)</span></td></tr>
+    <tr><td><kbd>⌥⌘5</kbd></td><td><span data-l="th">Screenshot ทั้งหน้า — เลื่อนจับและต่อภาพให้เอง ซ่อน header ที่ลอยอยู่</span><span data-l="en">Full-page screenshot — scrolls and stitches, hides sticky headers</span></td></tr>
+    <tr><td><kbd>⌥⌘6</kbd></td><td><span data-l="th">อัดวิดีโอแท็บนี้ (MP4, ไม่ต้องขอสิทธิ์, ไม่มีเสียง) กด ■ บน toolbar เพื่อหยุด</span><span data-l="en">Record this tab (MP4, no permission, no sound). Click ■ to stop.</span></td></tr>
+    <tr><td><kbd>⌥⌘7</kbd></td><td><span data-l="th"><b>Scroll Record</b> — อัดวิดีโอขณะเลื่อนหน้าจากบนลงล่างอย่างนุ่มนวล หยุดเองเมื่อถึงท้ายหน้า</span><span data-l="en"><b>Scroll Record</b> — a smooth top-to-bottom scroll video that stops by itself</span></td></tr>
+    <tr><td><kbd>⌥⌘8</kbd></td><td><span data-l="th">อัดทั้งจอ (.mov) แสดงการคลิก, เลือกอัดไมค์ได้ ครั้งแรก macOS จะขอสิทธิ์ Screen Recording</span><span data-l="en">Record the full screen (.mov), with clicks and optional mic. macOS asks for Screen Recording permission once.</span></td></tr>
+  </table>
+  <p class="muted"><span data-l="th">ไฟล์อยู่ที่ ~/Movies/Tern (เปลี่ยนได้ใน Settings → Recording)</span><span data-l="en">Files go to ~/Movies/Tern (Settings → Recording).</span></p></div></section>
+
+  <section id="md"><h2><span data-l="th">Export เป็น Markdown</span><span data-l="en">Export Markdown</span></h2>
+  <div class="card"><p data-l="th"><kbd>⇧⌘E</kbd> บันทึกหน้าเป็นไฟล์ .md (ดึงเฉพาะเนื้อหาบทความด้วย Readability, ตาราง/โค้ด/ลิงก์ครบ, มี front matter: title, source, saved) ติ๊ก “Whole page” ถ้าอยากได้ทั้งหน้า หรือ <kbd>⌥⇧⌘C</kbd> คัดลอกเป็น Markdown ไปวางใน Notes/Obsidian/ChatGPT</p>
+  <p data-l="en"><kbd>⇧⌘E</kbd> saves the page as .md — the main article via Readability, with tables, code and links, plus front matter (title, source, saved). Tick “Whole page” for everything, or <kbd>⌥⇧⌘C</kbd> to copy it as Markdown.</p></div></section>
+
+  <section id="agent"><h2>Agent</h2>
+  <div class="card"><ul data-l="th">
+    <li>ปุ่ม ✦ บน toolbar หรือ <kbd>⇧⌘A</kbd> เปิดแผงแชทด้านขวา คุยกับหน้าที่เปิดอยู่ได้เลย (สรุป แปล อธิบาย ถามคำถาม)</li>
+    <li>ใช้ <b>Claude Code CLI</b> ที่ล็อกอินไว้แล้ว (เหมือน Kestrel) — ไม่ต้องใส่ API key, ถ้ายังไม่ล็อกอินให้รัน <code>claude</code> ใน Terminal ครั้งเดียว</li>
+    <li>“Page attached” = ส่งเนื้อหาหน้า (Markdown แบบย่อ) ไปกับข้อความแรกของแต่ละหน้า ไม่ส่งซ้ำ ประหยัด token; ข้อความที่ไฮไลต์ไว้ก็ถูกส่งด้วย</li>
+    <li>สั่งให้ทำได้: “กดปุ่ม Sign up”, “ค้นหา X แล้วเปิดผลแรก” — Agent ใช้ tool ของ Tern คลิก/พิมพ์บนหน้าให้ (ปิดได้ใน Settings → AI)</li>
+    <li>เลือกรุ่น: Haiku เร็วและถูกที่สุด, Sonnet สมดุล, Opus เก่งสุด</li>
+  </ul><ul data-l="en">
+    <li>The ✦ button or <kbd>⇧⌘A</kbd> opens the chat panel. Ask about the page: summarize, translate, explain.</li>
+    <li>It uses your signed-in <b>Claude Code CLI</b> (like Kestrel) — no API key. Not signed in? Run <code>claude</code> once in Terminal.</li>
+    <li>“Page attached” sends the page (lean Markdown) once per page, plus any text you selected — no repeats, fewer tokens.</li>
+    <li>Ask it to act: “click Sign up”, “search X and open the first result” — it clicks and types through Tern's tools (turn off in Settings → AI).</li>
+    <li>Models: Haiku is fastest and cheapest, Sonnet balanced, Opus strongest.</li>
+  </ul></div></section>
+
+  <section id="mcp"><h2><span data-l="th">MCP สำหรับ AI</span><span data-l="en">MCP for AI clients</span></h2>
+  <div class="card">
+  <p data-l="th">เปิดใน Settings → AI &amp; MCP แล้วกด “Copy Claude Code command” ไปวางใน Terminal Claude Code (หรือ client อื่นใช้ JSON config) จะใช้เบราว์เซอร์นี้ได้ — ปิดอยู่เป็นค่าเริ่มต้น</p>
+  <p data-l="en">Turn it on in Settings → AI &amp; MCP and paste the “Copy Claude Code command” into Terminal (other clients: Copy JSON config). It's off by default.</p>
+<pre>claude mcp add --transport http tern http://127.0.0.1:7434/mcp --header "Authorization: Bearer …"</pre>
+  <table>
+    <tr><td>Read</td><td>tabs_list, page_read (Markdown), page_snapshot (e-refs), page_find, screenshot (JPEG ย่อ/scaled), history_search, favorites_list</td></tr>
+    <tr><td>Control</td><td>tab_open, tab_select, tab_close, navigate, click, type, select_option, press_key, scroll, wait_for, export_markdown</td></tr>
+    <tr><td>Script</td><td>run_js — <span data-l="th">ต้องเปิดเอง</span><span data-l="en">opt-in</span></td></tr>
+  </table>
+  <div class="tip" data-l="th">ประหยัด token: ใช้ page_read (Markdown ตัดรูป/อ้างอิงออก แบ่งหน้าด้วย offset) และ page_snapshot (ปุ่ม/ช่องกรอกบรรทัดละ 1 รายการ) แทน screenshot — ถูกกว่าหลายเท่า. หน้าต่าง Private ไม่ถูกเห็นโดย AI, รหัสผ่านไม่ถูกส่งให้ AI. ตั้ง “Ask me before every action” ได้ และดูประวัติการเรียกใน Recent AI activity</div>
+  <div class="tip" data-l="en">Save tokens: page_read (lean Markdown, paged by offset) and page_snapshot (one line per control) instead of screenshots. Private windows are invisible to AI and passwords are never sent. Turn on “Ask me before every action” if you like, and check Recent AI activity.</div>
+  </div></section>
+
+  <section id="windows"><h2><span data-l="th">หน้าต่าง & Private</span><span data-l="en">Windows & private</span></h2>
+  <div class="card"><p data-l="th"><kbd>⌘N</kbd> หน้าต่างใหม่, <kbd>⇧⌘N</kbd> หน้าต่าง Private (ไม่เก็บ history/cookie, แถบแท็บสีม่วง), popup ของเว็บ (เช่น Sign in with Google) เปิดเป็นหน้าต่างเล็ก, เปิดแท็บค้างไว้ครั้งหน้าจะกลับมาเหมือนเดิม. ตั้ง Tern เป็นเบราว์เซอร์หลักได้ใน Settings → General</p>
+  <p data-l="en"><kbd>⌘N</kbd> new window, <kbd>⇧⌘N</kbd> private window (no history or cookies kept, purple tab bar). Sign-in popups open as small windows. Tabs come back on next launch. Make Tern your default browser in Settings → General.</p></div></section>
+
+  <section id="memory"><h2><span data-l="th">ทำไมถึงเบา</span><span data-l="en">Why it's light</span></h2>
+  <div class="card"><p data-l="th">Tern เขียนด้วย Swift + AppKit ใช้ WebKit ที่มากับ macOS (ไม่แบก Chromium ทั้งก้อนแบบ Chrome/Edge/Electron) ตัวแอป ~2 MB, แท็บที่ยังไม่เปิดไม่สร้าง process, แท็บเบื้องหลังถูกพักอัตโนมัติ และแท็บเก่าเกิน 8 ชม. ถูกปิด — RAM จึงไม่บวมตามจำนวนแท็บ</p>
+  <p data-l="en">Tern is Swift + AppKit on the WebKit that ships with macOS — no bundled Chromium as in Chrome, Edge or Electron. The app is about 2 MB, tabs you haven't opened create no process, background tabs sleep, and stale tabs close — so memory doesn't grow with your tab count.</p></div></section>
+
+  <section id="keys"><h2><span data-l="th">คีย์ลัด</span><span data-l="en">Shortcuts</span></h2>
+  <div class="card"><table>
+    <tr><td><kbd>⌘T</kbd> / <kbd>⌘W</kbd> / <kbd>⇧⌘T</kbd></td><td>New tab / close tab / reopen closed tab</td></tr>
+    <tr><td><kbd>⌘L</kbd></td><td>Address bar</td></tr>
+    <tr><td><kbd>⌃Tab</kbd> <kbd>⌘1…9</kbd></td><td>Next tab / go to tab</td></tr>
+    <tr><td><kbd>⌘D</kbd> <kbd>⇧⌘B</kbd></td><td>Favorite / favorites bar</td></tr>
+    <tr><td><kbd>⌘F</kbd> <kbd>⌘G</kbd></td><td>Find / next</td></tr>
+    <tr><td><kbd>⌘+</kbd> <kbd>⌘−</kbd> <kbd>⌘0</kbd></td><td>Zoom</td></tr>
+    <tr><td><kbd>⇧⌘A</kbd></td><td>Agent</td></tr>
+    <tr><td><kbd>⌥⌘4…8</kbd></td><td>Capture & record</td></tr>
+    <tr><td><kbd>⇧⌘E</kbd></td><td>Export Markdown</td></tr>
+    <tr><td><kbd>⌥⌘P</kbd> <kbd>⌥⌘O</kbd></td><td>Passwords / Authenticator</td></tr>
+    <tr><td><kbd>⌥⌘S</kbd></td><td>Collapse tabs</td></tr>
+    <tr><td><kbd>⌘Y</kbd></td><td>History</td></tr>
+  </table></div></section>
+
+  <section id="data"><h2><span data-l="th">ข้อมูลเก็บที่ไหน</span><span data-l="en">Where data lives</span></h2>
+  <div class="card"><p><code>~/Library/Application Support/Tern/</code> — settings.json, favorites.json, session.json, history.sqlite, vault.bin (<span data-l="th">เข้ารหัส</span><span data-l="en">encrypted</span>). <span data-l="th">Cookie และ cache อยู่ใน WebKit data store ของแอป</span><span data-l="en">Cookies and cache live in the app's WebKit data store.</span></p></div></section>
+</main>
+<script>
+const set = (l) => { document.body.className = l; document.documentElement.lang = l; ['th', 'en'].forEach((x) => document.getElementById(x).classList.toggle('on', x === l)); try { localStorage.lang = l; } catch (e) {} };
+document.getElementById('th').onclick = () => set('th');
+document.getElementById('en').onclick = () => set('en');
+try { if (localStorage.lang) set(localStorage.lang); } catch (e) {}
+</script>
+</body>
+</html>

@@ -1,0 +1,211 @@
+import Foundation
+
+// A tiny test runner (the Command Line Tools have no XCTest). Run with `make test`.
+var failures = 0, passed = 0
+func check(_ cond: @autoclosure () -> Bool, _ msg: String, file: String = #file, line: Int = #line) {
+    if cond() { passed += 1 } else { failures += 1; print("  ✗ \(msg)  (\((file as NSString).lastPathComponent):\(line))") }
+}
+func eq<T: Equatable>(_ a: T, _ b: T, _ msg: String = "", file: String = #file, line: Int = #line) {
+    check(a == b, "\(msg) expected \(b), got \(a)", file: file, line: line)
+}
+func test(_ name: String, _ body: () -> Void) { print("• \(name)"); body() }
+func wait(_ secs: Double = 5, until: () -> Bool) {
+    let end = Date().addingTimeInterval(secs)
+    while !until() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+}
+
+test("base32 round trip") {
+    eq(Base32.encode(Data("Hello!".utf8)), "JBSWY3DPEE")
+    eq(Base32.decode("JBSW Y3DP EE======").map { String(data: $0, encoding: .utf8)! }, "Hello!")
+    check(Base32.decode("0189") == nil, "invalid chars rejected")
+}
+
+test("TOTP matches RFC 6238 vectors") {
+    let k1 = Data("12345678901234567890".utf8)
+    let k256 = Data("12345678901234567890123456789012".utf8)
+    let k512 = Data("1234567890123456789012345678901234567890123456789012345678901234".utf8)
+    for (t, s1, s256, s512) in [(59.0, "94287082", "46119246", "90693936"), (1111111109, "07081804", "68084774", "25091201"), (20000000000, "65353130", "77737706", "47863826")] {
+        let c = UInt64(t / 30)
+        eq(TOTP.hotp(key: k1, counter: c, digits: 8, algorithm: "SHA1"), s1, "sha1 @\(t)")
+        eq(TOTP.hotp(key: k256, counter: c, digits: 8, algorithm: "SHA256"), s256, "sha256 @\(t)")
+        eq(TOTP.hotp(key: k512, counter: c, digits: 8, algorithm: "SHA512"), s512, "sha512 @\(t)")
+    }
+    let e = OTPEntry(issuer: "x", account: "y", secret: Base32.encode(k1), digits: 8)
+    eq(TOTP.code(e, at: Date(timeIntervalSince1970: 59)), "94287082")
+    eq(TOTP.remaining(e, at: Date(timeIntervalSince1970: 59)), 1)
+}
+
+test("otpauth URIs") {
+    let e = OTPEntry.parse(uri: "otpauth://totp/GitHub:octo%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=GitHub&period=30")!
+    eq(e.issuer, "GitHub"); eq(e.account, "octo@example.com"); eq(e.digits, 6); eq(e.secret, "JBSWY3DPEHPK3PXP")
+    let f = OTPEntry.parse(uri: "otpauth://totp/Acme:me?secret=jbsw y3dp ehpk 3pxp&digits=8&algorithm=sha256")!
+    eq(f.issuer, "Acme"); eq(f.digits, 8); eq(f.algorithm, "SHA256")
+    check(OTPEntry.parse(uri: "otpauth://hotp/x?secret=JBSWY3DP") == nil, "hotp not supported")
+    check(OTPEntry.parse(uri: "https://example.com") == nil, "not otpauth")
+    let back = OTPEntry.parse(uri: e.uri)!
+    eq(back.account, e.account); eq(back.issuer, e.issuer)
+}
+
+test("address bar input") {
+    let g = SearchEngine.byId("google")
+    eq(AddressInput.resolve("example.com", engine: g)?.absoluteString, "https://example.com")
+    eq(AddressInput.resolve("https://a.b/c?d=1", engine: g)?.absoluteString, "https://a.b/c?d=1")
+    eq(AddressInput.resolve("localhost:5173/x", engine: g)?.absoluteString, "http://localhost:5173/x")
+    eq(AddressInput.resolve("192.168.1.10", engine: g)?.absoluteString, "http://192.168.1.10")
+    eq(AddressInput.resolve("swift arrays", engine: g)?.absoluteString, "https://www.google.com/search?q=swift%20arrays")
+    eq(AddressInput.resolve("c++ & rust", engine: g)?.absoluteString, "https://www.google.com/search?q=c%2B%2B%20%26%20rust")
+    eq(AddressInput.resolve("hello", engine: g)?.absoluteString, "https://www.google.com/search?q=hello")
+    eq(AddressInput.resolve("v1.2", engine: g)?.absoluteString, "https://www.google.com/search?q=v1.2")
+    eq(AddressInput.resolve("ภาษาไทย", engine: g)?.host, "www.google.com")
+    eq(AddressInput.resolve("tern://newtab", engine: g)?.absoluteString, "tern://newtab")
+    eq(AddressInput.resolve("sub.example.co.th/path", engine: g)?.absoluteString, "https://sub.example.co.th/path")
+    eq(AddressInput.display(URL(string: "tern://newtab")), "")
+}
+
+test("host matching") {
+    eq(HostMatch.normalize("https://www.GitHub.com/login"), "github.com")
+    check(HostMatch.matches(page: "gist.github.com", saved: "github.com"), "subdomain fills")
+    check(!HostMatch.matches(page: "evilgithub.com", saved: "github.com"), "suffix without dot does not")
+    check(HostMatch.issuer("GitHub", matches: "github.com"), "issuer")
+    check(HostMatch.issuer("Google", matches: "accounts.google.com"), "issuer sub")
+    check(!HostMatch.issuer("AWS", matches: "github.com"), "issuer mismatch")
+}
+
+test("tab policy: sleep and auto-close") {
+    let now = Date()
+    func t(_ idle: Double, sel: Bool = false, pin: Bool = false, loaded: Bool = true, busy: Bool = false) -> TabActivity {
+        TabActivity(lastViewed: now.addingTimeInterval(-idle), selected: sel, pinned: pin, loaded: loaded, busy: busy)
+    }
+    let s = 30.0 * 60, c = 8.0 * 3600
+    eq(TabPolicy.decide(t(60), now: now, sleepAfter: s, closeAfter: c), .keep)
+    eq(TabPolicy.decide(t(31 * 60), now: now, sleepAfter: s, closeAfter: c), .sleep)
+    eq(TabPolicy.decide(t(31 * 60, loaded: false), now: now, sleepAfter: s, closeAfter: c), .keep)
+    eq(TabPolicy.decide(t(9 * 3600), now: now, sleepAfter: s, closeAfter: c), .close)
+    eq(TabPolicy.decide(t(9 * 3600, pin: true), now: now, sleepAfter: s, closeAfter: c), .sleep)
+    eq(TabPolicy.decide(t(9 * 3600, sel: true), now: now, sleepAfter: s, closeAfter: c), .keep)
+    eq(TabPolicy.decide(t(9 * 3600, busy: true), now: now, sleepAfter: s, closeAfter: c), .keep)
+    eq(TabPolicy.decide(t(9 * 3600), now: now, sleepAfter: 0, closeAfter: 0), .keep)
+}
+
+test("vault: save decisions, encryption, CSV import") {
+    var v = VaultData()
+    eq(v.decide(host: "www.example.com", username: "a", password: "1"), .new)
+    v.save(host: "https://www.example.com/login", username: "a", password: "1")
+    eq(v.logins.count, 1); eq(v.logins[0].host, "example.com")
+    eq(v.decide(host: "example.com", username: "a", password: "1"), .same)
+    if case .update = v.decide(host: "example.com", username: "a", password: "2") {} else { check(false, "update expected") }
+    v.save(host: "example.com", username: "a", password: "2")
+    eq(v.logins.count, 1); eq(v.logins[0].password, "2")
+    eq(v.logins(for: "app.example.com").count, 1)
+    v.never.append("nosave.com")
+    eq(v.decide(host: "nosave.com", username: "x", password: "y"), .never)
+
+    let key = VaultCrypto.newKey()
+    let sealed = try! VaultCrypto.seal(v, key: key)
+    check(!String(decoding: sealed, as: UTF8.self).contains("example.com"), "ciphertext hides data")
+    eq(try! VaultCrypto.open(sealed, key: key), v)
+    check((try? VaultCrypto.open(sealed, key: VaultCrypto.newKey())) == nil, "wrong key fails")
+
+    var w = VaultData()
+    let csv = "\u{FEFF}name,url,username,password,note\r\nShop,https://shop.test/login,\"me, myself\",\"p\"\"w\",\nGit,https://git.test/,dev,secret,\n"
+    let r = w.importCSV(csv)
+    eq(r.logins, 2); eq(w.logins[0].username, "me, myself"); eq(w.logins[0].password, "p\"w")
+    let safari = "Title,URL,Username,Password,Notes,OTPAuth\nX,https://x.test,u,p,,otpauth://totp/X:u?secret=JBSWY3DPEHPK3PXP&issuer=X\n"
+    eq(w.importCSV(safari).otps, 1)
+    eq(CSV.parse(w.exportCSV()).count, w.logins.count + 1)
+}
+
+test("favorites: Edge import and edits") {
+    let json = """
+    {"roots":{"bookmark_bar":{"children":[{"type":"url","name":"Mail","url":"https://mail.test/"},{"type":"folder","name":"Dev","children":[{"type":"url","name":"Docs","url":"https://docs.test/"}]}]},
+     "other":{"name":"Other favorites","children":[{"type":"url","name":"News","url":"https://news.test/"}]},"synced":{"children":[]}}}
+    """
+    var f = Favorites.importChromium(Data(json.utf8))
+    eq(f.count, 3); eq(f[1].title, "Dev"); eq(f[1].children?.count, 1); eq(f[2].title, "Other favorites")
+    eq(Favorites.flatten(f).count, 3)
+    let docs = Favorites.find(url: "https://docs.test/", in: f)!
+    Favorites.update(docs.id, in: &f) { $0.title = "API docs" }
+    eq(Favorites.find(url: "https://docs.test/", in: f)?.title, "API docs")
+    Favorites.remove(docs.id, from: &f)
+    eq(Favorites.flatten(f).count, 2)
+}
+
+test("settings decode old files with defaults") {
+    let s = try! JSONDecoder().decode(Settings.self, from: Data(#"{"searchEngine":"bing","mcp":{"enabled":true}}"#.utf8))
+    eq(s.searchEngine, "bing"); eq(s.autoCloseHours, 8); eq(s.mcp.enabled, true); eq(s.mcp.port, 7434); check(s.mcp.token.count == 48, "token made")
+}
+
+test("HTTP parsing") {
+    let raw = "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 4\r\n\r\nab"
+    check((try? HTTP.parse(Data(raw.utf8))) as? HTTPRequest == nil, "waits for the body")
+    let r = try! HTTP.parse(Data((raw + "cd").utf8))!
+    eq(r.method, "POST"); eq(r.path, "/mcp"); eq(String(data: r.body, encoding: .utf8)!, "abcd"); eq(r.headers["host"]!, "127.0.0.1")
+}
+
+final class FakeHost: MCPHost {
+    var serverVersion = "test"
+    var calls: [String] = []
+    var log: [ActivityEntry] = []
+    var confirmAnswer = true
+    var asked = 0
+    func callTool(_ name: String, args: [String: Any], done: @escaping (ToolResult) -> Void) {
+        calls.append(name)
+        done(.text("t1* Example — https://example.com"))
+    }
+    func confirmTool(_ name: String, args: [String: Any], client: String, done: @escaping (Bool) -> Void) { asked += 1; done(confirmAnswer) }
+    func logActivity(_ e: ActivityEntry) { log.append(e) }
+}
+
+test("MCP over HTTP: auth, tool levels, confirmation") {
+    let host = FakeHost()
+    var policy = MCPPolicy(access: "read", allowScript: false, confirm: false, client: "test")
+    let server = MCPServer(dispatcher: MCPDispatcher(host: host)) { $0 == "secret" ? policy : nil }
+    var started = false
+    server.start(port: 0) { e in check(e == nil, "server starts"); started = true }
+    wait { started }
+    let port = server.port
+    func rpc(_ method: String, _ params: [String: Any], token: String = "secret") -> (Int, [String: Any]?) {
+        var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/mcp")!)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = MCPDispatcher.encode(["jsonrpc": "2.0", "id": 1, "method": method, "params": params])
+        var out: (Int, [String: Any]?)? = nil
+        URLSession.shared.dataTask(with: req) { d, r, _ in
+            let code = (r as? HTTPURLResponse)?.statusCode ?? 0
+            out = (code, d.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        }.resume()
+        wait { out != nil }
+        return out ?? (0, nil)
+    }
+    eq(rpc("tools/list", [:], token: "nope").0, 401)
+    let ini = rpc("initialize", ["protocolVersion": "2025-06-18"])
+    eq(((ini.1?["result"] as? [String: Any])?["serverInfo"] as? [String: Any])?["name"] as? String, "tern")
+    var names = (((rpc("tools/list", [:]).1?["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
+    check(names.contains("page_read") && names.contains("page_snapshot"), "read tools listed")
+    check(!names.contains("click") && !names.contains("run_js"), "no control tools when read-only")
+    let denied = rpc("tools/call", ["name": "click", "arguments": ["ref": "e1"]]).1?["result"] as? [String: Any]
+    eq(denied?["isError"] as? Bool, true)
+    eq(host.calls, [])
+    let okr = rpc("tools/call", ["name": "tabs_list", "arguments": [:]]).1?["result"] as? [String: Any]
+    check(((okr?["content"] as? [[String: Any]])?.first?["text"] as? String)?.contains("example.com") == true, "tool result text")
+
+    policy = MCPPolicy(access: "control", allowScript: false, confirm: true, client: "test")
+    names = (((rpc("tools/list", [:]).1?["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
+    check(names.contains("click") && !names.contains("run_js"), "control tools, no script")
+    host.confirmAnswer = false
+    let declined = rpc("tools/call", ["name": "click", "arguments": ["ref": "e1"]]).1?["result"] as? [String: Any]
+    eq(declined?["isError"] as? Bool, true); eq(host.asked, 1); eq(host.calls, ["tabs_list"])
+    host.confirmAnswer = true
+    _ = rpc("tools/call", ["name": "click", "arguments": ["ref": "e1"]])
+    eq(host.calls, ["tabs_list", "click"])
+    _ = rpc("tools/call", ["name": "page_read", "arguments": [:]])
+    eq(host.asked, 2, "reads never ask")
+    let missing = rpc("tools/call", ["name": "type", "arguments": ["ref": "e1"]]).1?["result"] as? [String: Any]
+    eq(missing?["isError"] as? Bool, true)
+    check(host.log.contains { $0.denied && $0.tool == "click" }, "denials are logged")
+    server.stop()
+}
+
+print("\n\(passed) passed, \(failures) failed")
+exit(failures == 0 ? 0 : 1)

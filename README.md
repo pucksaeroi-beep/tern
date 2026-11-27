@@ -1,0 +1,242 @@
+<div align="center">
+
+<img src="docs/logo.png" width="128" height="128" alt="Tern icon" />
+
+# Tern
+
+**A light, native Mac browser with Edge-style vertical tabs and AI built in.**
+Tern runs on WebKit, the engine that ships with macOS, so there's no bundled Chromium. It adds what you'd otherwise install extensions for: screen, tab and scroll recording, full-page screenshots, Markdown export, a password manager with an authenticator, a chat panel that talks to the page through Claude Code, and an MCP server that lets AI drive the browser without using many tokens.
+
+[![macOS](https://img.shields.io/badge/macOS-11.3%2B%20Apple%20Silicon-black?logo=apple)](#%EF%B8%8F-download)
+[![Swift](https://img.shields.io/badge/Swift-AppKit%20%2B%20WebKit-F05138?logo=swift&logoColor=white)](https://developer.apple.com/documentation/webkit)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP-a855f7)](#-ai-access-mcp)
+
+<a href="https://github.com/pucksaeroi-beep/tern/releases/latest/download/Tern-mac-arm64.dmg"><img src="https://img.shields.io/badge/Download_for_macOS-1690d0?style=for-the-badge&logo=apple&logoColor=white" height="44" alt="Download for macOS" /></a>
+
+[Download](#%EF%B8%8F-download) · [Why Tern?](#why-tern) · [Features](#-features) · [AI access (MCP)](#-ai-access-mcp) · [Shortcuts](#%EF%B8%8F-shortcuts) · [Install from source](#-install-from-source) · [Where data lives](#-where-data-lives) · [ภาษาไทย](#-ภาษาไทย)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/hero-dark.png" />
+  <img src="docs/screenshots/hero.png" alt="Tern with vertical tabs, the favorites bar and the Agent panel summarizing a page" width="900" />
+</picture>
+
+</div>
+
+## ⬇️ Download
+
+1. Download **[Tern-mac-arm64.dmg](https://github.com/pucksaeroi-beep/tern/releases/latest/download/Tern-mac-arm64.dmg)** (Apple Silicon, macOS 11.3 or later).
+2. Open it and drag **Tern** into **Applications**.
+3. The app is not notarized, so the first time you open it macOS says it can't check it. Open **System Settings → Privacy & Security** and click **Open Anyway**, or run:
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/Tern.app
+   ```
+4. Optional: to use the Agent panel, install [Claude Code](https://claude.com/claude-code) and run `claude` once to sign in.
+
+## Why Tern?
+
+Edge has the best vertical tabs, but it's Chromium: a large app that uses more memory with every tab. Tern keeps the parts of Edge you use every day and runs on the WebKit already built into macOS:
+
+- **Light.** The app is under 3 MB. Tabs restored from last time don't load until you open them, background tabs **sleep** after 30 minutes, and tabs you haven't looked at for **8 hours close themselves** (you can reopen them). With four sites loaded, Tern and all its WebKit processes use about 420 MB (RSS).
+- **Built in, not bolted on.** Recording, full-page capture, Markdown export, passwords and 2FA codes are part of the app. No extensions to install or keep up to date.
+- **Made for AI.** A side panel chats with the page through your Claude Code login. A permissioned MCP server lets Claude Code read and drive tabs using compact Markdown and element lists, which cost far fewer tokens than screenshots.
+
+## ✨ Features
+
+<table>
+<tr><td width="50%"><img src="docs/screenshots/newtab.png" alt="New tab page with favorites" /></td>
+<td>
+
+### Vertical tabs and favorites
+- **Edge-style vertical tabs**: drag to reorder, pin, duplicate, move to a new window. **⌥⌘S** collapses them to icons, and you can drag the edge to resize.
+- A **favorites bar** with folders. **⌘D** adds the current page, and **Import from Microsoft Edge** reads your Edge favorites directly.
+- **Google** is the default search, with suggestions from open tabs, favorites and history.
+- **New windows** and **private windows** (**⇧⌘N**). Sign-in popups open as small windows, as they do in other browsers.
+
+</td></tr>
+<tr><td>
+
+### Tabs that clean up after themselves
+- **Sleeping tabs** free their memory after 30 minutes in the background.
+- **Auto-close after 8 hours unseen.** Pinned tabs and tabs that are playing sound or recording are never closed. A bar offers **Reopen**, and the tabs are also kept in History → Recently Closed.
+- Both times can be changed in Settings → Tabs. Your tabs come back on the next launch.
+
+</td><td><img src="docs/screenshots/collapsed.png" alt="Collapsed tabs and the save-password bar" /></td></tr>
+<tr><td><img src="docs/screenshots/passwords.png" alt="Saved passwords" /><br/><img src="docs/screenshots/authenticator.png" alt="Authenticator codes" /></td>
+<td>
+
+### Passwords and authenticator
+- **Save passwords** when you sign in, including two-step logins. Tern **fills them in** next time and can **suggest a strong password** on sign-up forms.
+- A built-in **authenticator** for TOTP 2FA codes. Add an account by scanning the QR code on the current page or from an image, or by pasting a setup key or `otpauth://` link. Codes fill in on the site.
+- **Import** passwords from an Edge, Chrome, Firefox or Safari CSV (Safari's file brings 2FA codes too). Showing a password requires Touch ID.
+- Everything is encrypted with AES-GCM on your Mac, the key is kept in your Keychain, and none of it is ever shared with AI.
+
+</td></tr>
+<tr><td>
+
+### Capture and record
+| | |
+|---|---|
+| **⌥⌘4** | Screenshot of the visible area (also copied to the clipboard) |
+| **⌥⌘5** | **Full-page screenshot**: scrolls and stitches the page, hides sticky headers |
+| **⌥⌘6** | **Record this tab** to MP4 at 30 fps (no permission needed) |
+| **⌥⌘7** | **Scroll record**: a smooth top-to-bottom video of the page that stops by itself |
+| **⌥⌘8** | **Record the full screen**, with clicks and optional microphone |
+
+### Export as Markdown
+**⇧⌘E** saves the page as `.md`. It takes the main article (via Readability), keeps tables, code and links, and adds front matter. **⌥⇧⌘C** copies the same Markdown to the clipboard.
+
+</td><td><img src="docs/screenshots/guide.png" alt="The built-in guide (Thai and English)" /></td></tr>
+<tr><td><img src="docs/screenshots/hero.png" alt="Agent panel" /></td>
+<td>
+
+### Agent: chat with the page
+- **⇧⌘A** or the ✦ button opens a chat about the current page: summarize, translate, explain, compare.
+- It runs on your **Claude Code CLI login** (the same way as [Kestrel](https://github.com/pucksaeroi-beep/kestrel)), so it needs no API key.
+- The page is sent **once**, as lean Markdown, together with any text you've selected. Follow-up questions resume the same session.
+- It can also **act** on the page through Tern's tools: “click Sign up”, “search for X and open the first result”. You can turn this off.
+- Choose the model: Haiku (fastest), Sonnet, or Opus.
+
+</td></tr>
+</table>
+
+## 🤖 AI access (MCP)
+
+Tern has its own MCP server (Streamable HTTP on `127.0.0.1`). It's **off by default**. To turn it on:
+
+1. Open **Settings → AI & MCP** and tick **Let AI clients use Tern**.
+2. Click **Copy Claude Code command** and paste it into Terminal:
+   ```bash
+   claude mcp add --transport http tern http://127.0.0.1:7434/mcp --header "Authorization: Bearer <token>"
+   ```
+   Other clients can use **Copy JSON config** instead.
+
+<img src="docs/screenshots/settings-ai.png" alt="AI & MCP settings" width="520" align="right" />
+
+The tools come in three levels:
+
+| Level | Tools |
+|---|---|
+| Read | `tabs_list`, `page_read`, `page_snapshot`, `page_find`, `screenshot`, `history_search`, `favorites_list` |
+| Read & control | Everything in Read, plus `tab_open`, `tab_select`, `tab_close`, `navigate`, `click`, `type`, `select_option`, `press_key`, `scroll`, `wait_for`, `export_markdown` |
+| Script (opt-in) | `run_js` |
+
+**Built to use few tokens.**
+- `page_read` returns the article as lean Markdown, without images, citation marks or same-page links. Long pages come in pages via `offset`.
+- `page_snapshot` lists one control per line, such as `e12 button "Sign in"`, so a click is `click {ref:"e12"}`.
+- Actions report only what changed (`→ t7 now at: …`). Screenshots are scaled-down JPEGs, and you only need them when layout matters.
+
+**Safe by default.**
+- Every client needs the bearer token.
+- Private windows are invisible to AI, and passwords are never exposed.
+- **Ask me before every action** shows Allow / Deny for anything that isn't a read.
+- **Recent AI activity** lists every call.
+
+<br clear="right"/>
+
+## ⌨️ Shortcuts
+
+| Keys | Action | Keys | Action |
+|---|---|---|---|
+| ⌘T / ⌘W | New / close tab | ⇧⌘T | Reopen closed tab |
+| ⌘N / ⇧⌘N | New window / private window | ⌘L | Address bar |
+| ⌃Tab · ⌘1…9 | Next tab · go to tab | ⌥⌘S | Collapse tabs |
+| ⌘D · ⇧⌘B | Favorite · favorites bar | ⌘Y | History |
+| ⌘F · ⌘G | Find · next match | ⌘+ ⌘− ⌘0 | Zoom (remembered per site) |
+| ⇧⌘A | Agent panel | ⇧⌘E · ⌥⇧⌘C | Export / copy Markdown |
+| ⌥⌘4 · ⌥⌘5 | Screenshot · full page | ⌥⌘6 · ⌥⌘7 · ⌥⌘8 | Record tab · scroll · screen |
+| ⌥⌘P · ⌥⌘O | Passwords · authenticator | ⌥⌘I | Web Inspector |
+
+The in-app **Guide** (Help → Tern Guide) explains every feature in Thai and English.
+
+## 📦 Install from source
+
+You only need the Xcode Command Line Tools (`xcode-select --install`). No Xcode project and no npm.
+
+```bash
+git clone https://github.com/pucksaeroi-beep/tern.git
+cd tern
+make test      # unit tests: TOTP (RFC 6238), vault crypto, CSV import, address parsing, tab policy, MCP over HTTP
+make run       # build .build/Tern.app and run it
+make demo      # run with demo favorites, tabs, passwords and codes in a throwaway profile
+make install   # copy to /Applications
+```
+
+`make release` builds the app, signs it ad-hoc, creates the DMG and uploads it to a GitHub release.
+
+## 💾 Where data lives
+
+| What | Where |
+|---|---|
+| Settings, favorites, open tabs | `~/Library/Application Support/Tern/*.json` |
+| History | `~/Library/Application Support/Tern/history.sqlite` |
+| Passwords and 2FA secrets | `~/Library/Application Support/Tern/vault.bin`, encrypted with AES-GCM; the key is in the login Keychain (“Tern Vault Key”) |
+| Cookies, cache, site data | WebKit's data store for Tern (private windows keep nothing) |
+| Recordings and screenshots | `~/Movies/Tern` (changeable) |
+
+Nothing is uploaded anywhere. The Agent sends the page you're chatting about to Claude through your own Claude Code login.
+
+## 🧱 Project structure
+
+```
+Sources/Core/         Pure logic, shared with the tests
+  TOTP.swift          Base32, HOTP/TOTP, otpauth:// links
+  Address.swift       Address bar → URL or search, search engines, host matching
+  Models.swift        Settings, tabs policy, favorites (+ Edge import), vault + AES-GCM, CSV
+  MCP.swift           Tool catalog, JSON-RPC dispatcher, tiny HTTP server (Network.framework)
+Sources/App/          AppKit app
+  App.swift           Windows, menus, session, sleep/auto-close timer, MCP lifecycle
+  Browser.swift       Window layout, tabs, toolbar actions, infobars
+  Tab.swift           WKWebView per tab (lazy), navigation/UI delegates, password capture
+  Sidebar.swift       Vertical tabs        Toolbar.swift   Address bar + suggestions
+  Bars.swift          Favorites bar, infobar, find bar
+  Capture.swift       Screenshots, full-page stitching, tab/scroll recorder (AVAssetWriter), screen recorder
+  Agent.swift         Agent panel + `claude -p` runner (stream-json)
+  Automation.swift    MCP tool implementations
+  Windows.swift       Settings, Passwords & Authenticator
+  Web.swift           Shared WebKit setup, isolated script world, tern:// pages
+Resources/web/        content.js (page helper), new tab, history, guide, agent UI, vendor libs
+Tests/main.swift      Test runner (`make test`)
+```
+
+## 📄 License
+
+[MIT](LICENSE). Vendored libraries keep their own licenses: Readability.js (Apache-2.0), Turndown and turndown-plugin-gfm (MIT), marked (MIT), and DOMPurify (Apache-2.0 / MPL-2.0).
+
+---
+
+## 🇹🇭 ภาษาไทย
+
+**Tern** คือเบราว์เซอร์สำหรับ Mac ที่ใช้ **WebKit** (engine เดียวกับ Safari ที่มากับ macOS) จึงเบากว่า Chrome และ Edge ที่ต้องแบก Chromium มาทั้งตัว Tern มีแท็บแนวตั้งและ favorites แบบ Edge และมีฟีเจอร์ที่ปกติต้องลง extension เพิ่มมาให้ในตัว
+
+- **แท็บแนวตั้ง**: ลากเพื่อสลับลำดับ, Pin ได้, ย่อเหลือแค่ไอคอนด้วย ⌥⌘S
+- **Favorites bar** (⌘D) และ **Import from Microsoft Edge**
+- **Google** เป็นเครื่องมือค้นหาเริ่มต้น
+- **หน้าต่างใหม่** และ **หน้าต่าง Private** ใช้ได้ตามปกติ
+- **แท็บหลับอัตโนมัติ** เมื่ออยู่เบื้องหลังเกิน 30 นาที เพื่อคืน RAM
+- **ปิดแท็บเองถ้าไม่ได้เปิดดูเกิน 8 ชม.** ยกเว้นแท็บที่ Pin, กำลังเล่นเสียง หรือกำลังอัด จะมีแถบแจ้งพร้อมปุ่ม Reopen
+- **จับภาพและอัดวิดีโอในตัว**:
+  - screenshot ส่วนที่เห็น (⌥⌘4)
+  - screenshot ทั้งหน้าแบบเลื่อนต่อภาพให้เอง (⌥⌘5)
+  - อัดวิดีโอแท็บ (⌥⌘6)
+  - **Scroll record** อัดวิดีโอขณะเลื่อนหน้าจากบนลงล่างให้เอง (⌥⌘7)
+  - อัดทั้งจอ (⌥⌘8)
+- **Export หน้าเว็บเป็น .md** (⇧⌘E) ดึงเฉพาะเนื้อหาหลัก โดยตาราง โค้ด และลิงก์ยังอยู่ครบ
+- **รหัสผ่าน**: บันทึกและกรอกให้อัตโนมัติ, สร้างรหัสที่แข็งแรงให้, import CSV จาก Edge ได้ ข้อมูลเข้ารหัสไว้ในเครื่องและไม่ถูกส่งให้ AI
+- **Authenticator (2FA)**: สแกน QR จากหน้าเว็บได้เลย และกรอกโค้ดให้อัตโนมัติ
+- **Agent (⇧⌘A)**: แชทกับหน้าที่เปิดอยู่ โดยใช้ Claude Code ที่ล็อกอินไว้แล้วแบบเดียวกับ Kestrel จึงไม่ต้องใส่ API key ส่งเนื้อหาหน้าครั้งเดียวเพื่อประหยัด token และสั่งให้คลิกหรือพิมพ์บนหน้าให้ได้
+- **MCP ในตัว** สำหรับ AI: ปิดไว้เป็นค่าเริ่มต้น เปิดได้ใน Settings → AI & MCP
+  - ใช้ token และกำหนดสิทธิ์ได้ (Read หรือ Read & control) และตั้งให้ถามก่อนทุก action ได้
+  - tool ออกแบบให้ใช้ token น้อย: อ่านหน้าเป็น Markdown แบบย่อ และดูรายการปุ่มบรรทัดละ 1 รายการ
+
+**ติดตั้ง**
+1. ดาวน์โหลด [Tern-mac-arm64.dmg](https://github.com/pucksaeroi-beep/tern/releases/latest/download/Tern-mac-arm64.dmg)
+2. ลาก Tern ไปไว้ใน Applications
+3. เปิดครั้งแรกให้ไปที่ System Settings → Privacy & Security แล้วกด **Open Anyway**
+
+**ข้อจำกัดที่ควรรู้**
+- ติดตั้ง extension ของ Chrome หรือ Edge ไม่ได้ เพราะ engine คือ WebKit
+- วิดีโอจากการอัดแท็บไม่มีเสียง (ถ้าต้องการเสียงให้ใช้การอัดทั้งจอพร้อมไมค์)
+- การอัดทั้งจอต้องให้สิทธิ์ Screen Recording ครั้งแรก
+
+คู่มือภาษาไทยฉบับเต็มอยู่ในแอป: Help → **Tern Guide**

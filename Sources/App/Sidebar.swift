@@ -1,0 +1,257 @@
+import AppKit
+
+private let tabDragType = NSPasteboard.PasteboardType("local.tern.tab")
+
+/// Vertical tabs, like Edge: pinned tabs first, a header with collapse / new tab, drag to reorder.
+final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
+    weak var browser: BrowserWindowController?
+    let effect = NSVisualEffectView()
+    let table = NSTableView()
+    let scroll = NSScrollView()
+    let header = NSView()
+    let footer = HoverButton(title: "  New tab", target: nil, action: nil)
+    let collapseBtn: NSButton
+    let expandBtn = iconButton("sidebar.left", "Expand tabs (⌥⌘S)", nil, #selector(BrowserWindowController.toggleCollapse), size: 14)
+    let newBtn: NSButton
+    var collapsed = false { didSet { table.reloadData(); needsLayout = true } }
+    var headerHeight: CGFloat = 40
+
+    init(browser: BrowserWindowController) {
+        self.browser = browser
+        collapseBtn = iconButton("sidebar.left", "Collapse tabs (⌥⌘S)", nil, #selector(BrowserWindowController.toggleCollapse), size: 14)
+        newBtn = iconButton("plus", "New tab (⌘T)", nil, #selector(BrowserWindowController.newTab), size: 14)
+        super.init(frame: .zero)
+        effect.material = .sidebar
+        effect.blendingMode = .behindWindow
+        effect.state = .followsWindowActiveState
+        addSubview(effect)
+        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("tab"))
+        table.addTableColumn(col)
+        table.headerView = nil
+        table.rowHeight = 34
+        table.intercellSpacing = NSSize(width: 0, height: 2)
+        table.backgroundColor = .clear
+        table.selectionHighlightStyle = .none
+        table.dataSource = self
+        table.delegate = self
+        table.registerForDraggedTypes([tabDragType])
+        table.setDraggingSourceOperationMask(.move, forLocal: true)
+        table.target = self
+        table.action = #selector(clicked)
+        table.menu = NSMenu()
+        table.menu?.delegate = self
+        scroll.documentView = table
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        addSubview(scroll)
+        addSubview(header)
+        collapseBtn.target = browser; newBtn.target = browser
+        header.addSubview(collapseBtn); header.addSubview(newBtn)
+        footer.isBordered = false
+        footer.image = sym("plus", 12)
+        footer.imagePosition = .imageLeading
+        footer.alignment = .left
+        footer.font = .systemFont(ofSize: 13)
+        footer.contentTintColor = .secondaryLabelColor
+        footer.target = browser
+        footer.action = #selector(BrowserWindowController.newTab)
+        addSubview(footer)
+        expandBtn.target = browser
+        addSubview(expandBtn)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        effect.frame = bounds
+        let w = bounds.width, h = bounds.height
+        header.frame = NSRect(x: 0, y: h - headerHeight, width: w, height: headerHeight)
+        if collapsed {
+            collapseBtn.isHidden = true
+            newBtn.isHidden = true
+        } else {
+            collapseBtn.isHidden = false; newBtn.isHidden = false
+            collapseBtn.frame = NSRect(x: w - 64, y: (headerHeight - 26) / 2 - 1, width: 28, height: 26)
+            newBtn.frame = NSRect(x: w - 34, y: (headerHeight - 26) / 2 - 1, width: 28, height: 26)
+        }
+        footer.frame = collapsed ? NSRect(x: (w - 34) / 2, y: 8, width: 34, height: 30) : NSRect(x: 8, y: 8, width: w - 16, height: 30)
+        expandBtn.isHidden = !collapsed
+        expandBtn.frame = NSRect(x: (w - 34) / 2, y: 40, width: 34, height: 30)
+        footer.title = collapsed ? "" : "  New tab"
+        footer.imagePosition = collapsed ? .imageOnly : .imageLeading
+        let bottom: CGFloat = collapsed ? 76 : 44
+        scroll.frame = NSRect(x: 0, y: bottom, width: w, height: h - headerHeight - bottom)
+        table.tableColumns.first?.width = w
+    }
+
+    func reload() {
+        table.reloadData()
+    }
+
+    func reloadTab(_ i: Int) {
+        guard i >= 0, i < table.numberOfRows else { return reload() }
+        if let cell = table.view(atColumn: 0, row: i, makeIfNecessary: false) as? TabCell, let b = browser { cell.configure(b.tabs[i], selected: i == b.selectedIndex, collapsed: collapsed) }
+        else { table.reloadData(forRowIndexes: IndexSet(integer: i), columnIndexes: IndexSet(integer: 0)) }
+    }
+
+    func scrollToSelected() { if let b = browser, b.selectedIndex >= 0 { table.scrollRowToVisible(b.selectedIndex) } }
+
+    @objc func clicked() {
+        let r = table.clickedRow
+        if r >= 0 { browser?.select(r) }
+    }
+
+    func numberOfRows(in t: NSTableView) -> Int { browser?.tabs.count ?? 0 }
+
+    func tableView(_ t: NSTableView, viewFor c: NSTableColumn?, row: Int) -> NSView? {
+        guard let b = browser, row < b.tabs.count else { return nil }
+        let cell = (t.makeView(withIdentifier: TabCell.ident, owner: self) as? TabCell) ?? TabCell()
+        cell.sidebar = self
+        cell.configure(b.tabs[row], selected: row == b.selectedIndex, collapsed: collapsed)
+        return cell
+    }
+
+    func tableView(_ t: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { PlainRow() }
+    func tableView(_ t: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+
+    // drag to reorder (pinned and unpinned tabs stay in their own groups)
+    func tableView(_ t: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        let item = NSPasteboardItem(); item.setString(String(row), forType: tabDragType); return item
+    }
+    func tableView(_ t: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int, proposedDropOperation op: NSTableView.DropOperation) -> NSDragOperation {
+        if op == .on { t.setDropRow(row, dropOperation: .above) }
+        return .move
+    }
+    func tableView(_ t: NSTableView, acceptDrop info: NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation) -> Bool {
+        guard let s = info.draggingPasteboard.pasteboardItems?.first?.string(forType: tabDragType), let from = Int(s) else { return false }
+        browser?.moveTab(from: from, to: row)
+        return true
+    }
+}
+
+extension TabSidebar: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let r = table.clickedRow
+        guard let b = browser, r >= 0, r < b.tabs.count else {
+            menu.addItem(withTitle: "New Tab", action: #selector(BrowserWindowController.newTab), keyEquivalent: "").target = browser
+            return
+        }
+        let t = b.tabs[r]
+        func add(_ title: String, _ sel: Selector) { let i = menu.addItem(withTitle: title, action: sel, keyEquivalent: ""); i.target = b; i.representedObject = t }
+        add(t.pinned ? "Unpin Tab" : "Pin Tab", #selector(BrowserWindowController.menuTogglePin(_:)))
+        add("Duplicate Tab", #selector(BrowserWindowController.menuDuplicate(_:)))
+        add("Add to Favorites", #selector(BrowserWindowController.menuFavorite(_:)))
+        add("Copy Link", #selector(BrowserWindowController.menuCopyLink(_:)))
+        add("Move to New Window", #selector(BrowserWindowController.menuMoveToWindow(_:)))
+        if !t.isAsleep && r != b.selectedIndex { add("Put Tab to Sleep", #selector(BrowserWindowController.menuSleep(_:))) }
+        menu.addItem(.separator())
+        add("Close Tab", #selector(BrowserWindowController.menuClose(_:)))
+        add("Close Other Tabs", #selector(BrowserWindowController.menuCloseOthers(_:)))
+        add("Close Tabs Below", #selector(BrowserWindowController.menuCloseBelow(_:)))
+    }
+}
+
+final class PlainRow: NSTableRowView {
+    override func drawSelection(in dirtyRect: NSRect) {}
+    override var isEmphasized: Bool { get { false } set {} }
+}
+
+final class TabCell: NSTableCellView {
+    static let ident = NSUserInterfaceItemIdentifier("TabCell")
+    weak var sidebar: TabSidebar?
+    let icon = NSImageView()
+    let title = NSTextField(labelWithString: "")
+    let close = HoverButton(image: sym("xmark", 10, .semibold) ?? NSImage(), target: nil, action: nil)
+    let badge = NSImageView()
+    let spinner = NSProgressIndicator()
+    let bg = NSView()
+    private weak var tab: Tab?
+    private var selected = false, collapsed = false, hover = false
+    private var area: NSTrackingArea?
+
+    init() {
+        super.init(frame: .zero)
+        identifier = TabCell.ident
+        wantsLayer = true
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        title.font = .systemFont(ofSize: 13)
+        title.lineBreakMode = .byTruncatingTail
+        title.cell?.truncatesLastVisibleLine = true
+        close.isBordered = false
+        close.contentTintColor = .secondaryLabelColor
+        close.target = self
+        close.action = #selector(doClose)
+        close.toolTip = "Close tab (⌘W)"
+        badge.contentTintColor = .secondaryLabelColor
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        bg.wantsLayer = true
+        bg.layer?.cornerRadius = 7
+        [bg, icon, title, close, badge, spinner].forEach(addSubview)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(_ t: Tab, selected s: Bool, collapsed c: Bool) {
+        tab = t; selected = s; collapsed = c
+        icon.image = t.favicon ?? (t.url?.scheme == "tern" ? NSApp.applicationIconImage : Favicons.placeholder(t.displayTitle))
+        icon.alphaValue = t.isAsleep && !s ? 0.55 : 1
+        title.stringValue = t.displayTitle
+        title.textColor = t.isAsleep && !s ? .secondaryLabelColor : .labelColor
+        title.font = .systemFont(ofSize: 13, weight: s ? .medium : .regular)
+        toolTip = t.displayTitle + (t.url.map { "\n" + $0.absoluteString } ?? "") + (t.isAsleep ? "\n(sleeping — reloads when you open it)" : "")
+        if t.recording { badge.image = sym("record.circle", 11); badge.contentTintColor = .systemRed }
+        else if t.playing { badge.image = sym("speaker.wave.2.fill", 11); badge.contentTintColor = .secondaryLabelColor }
+        else if t.pinned { badge.image = sym("pin.fill", 10); badge.contentTintColor = .tertiaryLabelColor }
+        else { badge.image = nil }
+        if t.isLoading && !c { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        needsLayout = true
+        needsDisplay = true
+        updateLook()
+    }
+
+    private func updateLook() {
+        let bg: NSColor = selected ? NSColor.labelColor.withAlphaComponent(0.11) : hover ? NSColor.labelColor.withAlphaComponent(0.055) : .clear
+        self.bg.layer?.backgroundColor = bg.cgColor
+        close.isHidden = collapsed || !(hover || selected) || (tab?.pinned ?? false)
+    }
+
+    override func layout() {
+        super.layout()
+        let h = bounds.height
+        let r = bounds.insetBy(dx: 6, dy: 0)
+        bg.frame = r
+        let x0 = r.minX, W = r.maxX
+        if collapsed {
+            icon.frame = NSRect(x: x0 + (r.width - 18) / 2, y: (h - 18) / 2, width: 18, height: 18)
+            icon.isHidden = false
+            title.isHidden = true; badge.isHidden = tab?.recording != true
+            badge.frame = NSRect(x: W - 13, y: h - 13, width: 11, height: 11)
+            spinner.frame = .zero
+        } else {
+            title.isHidden = false; badge.isHidden = badge.image == nil
+            icon.frame = NSRect(x: x0 + 10, y: (h - 16) / 2, width: 16, height: 16)
+            spinner.frame = NSRect(x: x0 + 9, y: (h - 18) / 2, width: 18, height: 18)
+            icon.isHidden = tab?.isLoading == true
+            var right = W - 6
+            if !close.isHidden { close.frame = NSRect(x: right - 22, y: (h - 22) / 2, width: 22, height: 22); right -= 24 }
+            if !badge.isHidden { badge.frame = NSRect(x: right - 16, y: (h - 13) / 2, width: 14, height: 13); right -= 18 }
+            title.frame = NSRect(x: x0 + 34, y: (h - 17) / 2, width: max(0, right - x0 - 36), height: 17)
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let a = area { removeTrackingArea(a) }
+        area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(area!)
+    }
+    override func mouseEntered(with e: NSEvent) { hover = true; updateLook(); needsLayout = true }
+    override func mouseExited(with e: NSEvent) { hover = false; updateLook(); needsLayout = true }
+    override func otherMouseUp(with e: NSEvent) { if e.buttonNumber == 2 { doClose() } }
+
+    @objc func doClose() { if let t = tab { sidebar?.browser?.close(t) } }
+}

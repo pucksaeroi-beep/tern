@@ -1,0 +1,117 @@
+import AppKit
+import WebKit
+
+/// TERN_SCRIPT=steps.json runs scripted steps (for screenshots and smoke tests), then quits.
+/// Steps: {"size":[w,h]} {"open":url} {"newtab":url} {"select":n} {"wait":ms} {"load":true} {"do":action} {"eval":js}
+///        {"theme":"light|dark"} {"type":text} {"shot":path,"window":"browser|wallet|settings|auth"} {"log":js}
+final class ScriptRunner {
+    unowned let app: AppDelegate
+    let steps: [[String: Any]]
+    var i = 0
+
+    init(app: AppDelegate, path: String) {
+        self.app = app
+        let d = (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()
+        steps = (try? JSONSerialization.jsonObject(with: d) as? [[String: Any]]) ?? []
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { print("script timeout"); exit(3) }
+    }
+
+    var w: BrowserWindowController? { app.frontBrowser(includePrivate: true) }
+
+    func run() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.next() } }
+
+    func next() {
+        guard i < steps.count else { print("script done"); app.saveSessionNow(); exit(0) }
+        let s = steps[i]; i += 1
+        let go = { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.next() } }
+        if let sz = s["size"] as? [Double], let win = w?.window {
+            win.setFrame(NSRect(x: 40, y: 80, width: sz[0], height: sz[1]), display: true); w?.layoutAll(); return go()
+        }
+        if let u = s["open"] as? String { w?.navigate(to: URL(string: u)!); return go() }
+        if let u = s["newtab"] as? String { w?.openTab(URL(string: u)!, background: s["background"] as? Bool ?? false, after: nil); return go() }
+        if let n = s["select"] as? Int { w?.select(n); return go() }
+        if let ms = s["wait"] as? Double { DispatchQueue.main.asyncAfter(deadline: .now() + ms / 1000) { self.next() }; return }
+        if s["load"] != nil { w?.current?.whenLoaded(timeout: 25) { _ in DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.next() } }; return }
+        if let t = s["theme"] as? String {
+            NSApp.appearance = NSAppearance(named: t == "dark" ? .darkAqua : .aqua)
+            for b in app.browsers { b.window?.appearance = NSApp.appearance; b.root.needsDisplay = true }
+            return go()
+        }
+        if let t = s["type"] as? String { w?.toolbar.address.focus(); w?.toolbar.address.field.currentEditor()?.insertText(t); return go() }
+        if let js = s["eval"] as? String {
+            w?.current?.webView?.evaluateJavaScript(js) { r, e in print("eval →", r ?? e?.localizedDescription ?? "nil"); go() }; return
+        }
+        if let js = s["log"] as? String {
+            w?.current?.webView?.callAsyncJavaScript(js, arguments: [:], in: nil, in: Web.shared.world) { r in print("log →", (try? r.get()).flatMap { $0 } ?? "\(r)"); go() }; return
+        }
+        if let a = s["do"] as? String { act(a, s); return DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.next() } }
+        if let p = s["shot"] as? String {
+            let which = s["window"] as? String ?? "browser"
+            let win: NSWindow? = which == "browser" ? w?.window : NSApp.windows.first { $0.title.contains(which == "settings" ? "Settings" : "Passwords") && $0.isVisible }
+            guard let target = win else { print("no window for shot"); return go() }
+            Shooter.shot(target) { img in
+                if let img = img, let d = Snap.png(img) { try? d.write(to: URL(fileURLWithPath: p)); print("shot", p, img.width, img.height) }
+                go()
+            }
+            return
+        }
+        go()
+    }
+
+    func act(_ a: String, _ s: [String: Any]) {
+        switch a {
+        case "agent": w?.toggleAgent()
+        case "wallet": app.showWallet()
+        case "auth": app.showAuthenticator()
+        case "settings": app.showSettings()
+        case "settings-ai": app.showAISettings()
+        case "find": w?.showFind(); if let q = s["text"] as? String { w?.findBar?.field.stringValue = q; w?.findBar?.search() }
+        case "collapse": w?.toggleCollapse()
+        case "private": app.newWindow(isPrivate: true)
+        case "info": w?.info(s["text"] as? String ?? "", icon: s["icon"] as? String ?? "info.circle", buttons: [("Save", {}), ("Never for this site", {})], autoHide: nil)
+        case "suggest": if let q = s["text"] as? String { w?.toolbar.address.focus(); w?.toolbar.address.field.stringValue = q; w?.toolbar.address.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification)) }
+        case "policy": app.applyTabPolicy()
+        case "agent-demo":
+            if let p = w?.agent { p.demo(s["q"] as? String ?? "", answer: s["a"] as? String ?? "", tools: s["tools"] as? [String] ?? []) }
+        case "agent-ask": w?.agent?.ask(s["q"] as? String ?? "")
+        case "fullpage": w?.screenshotFullPage()
+        case "markdown":
+            if let t = w?.current, let out = s["path"] as? String {
+                Markdown.of(t, full: false) { r in if case .success(let md) = r { try? md.write(toFile: out, atomically: true, encoding: .utf8); print("markdown", md.count) } else { print("markdown failed", r) } }
+            }
+        case "record":
+            w?.recordTab()
+            DispatchQueue.main.asyncAfter(deadline: .now() + (s["seconds"] as? Double ?? 2)) { self.w?.stopRecording() }
+        case "scroll-record": w?.recordScroll()
+        default: print("unknown action", a)
+        }
+    }
+}
+
+/// Window screenshots without Screen Recording permission: draw the window's views, then paint each web view's own snapshot on top.
+enum Shooter {
+    static func shot(_ win: NSWindow, done: @escaping (CGImage?) -> Void) {
+        guard let frameView = win.contentView?.superview else { return done(nil) }
+        let b = frameView.bounds
+        guard let rep = frameView.bitmapImageRepForCachingDisplay(in: b) else { return done(nil) }
+        frameView.cacheDisplay(in: b, to: rep)
+        let scale = CGFloat(rep.pixelsWide) / b.width
+        guard let base = rep.cgImage, let ctx = CGContext(data: nil, width: rep.pixelsWide, height: rep.pixelsHigh, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return done(nil) }
+        ctx.draw(base, in: CGRect(x: 0, y: 0, width: rep.pixelsWide, height: rep.pixelsHigh))
+        var webs: [WKWebView] = []
+        func walk(_ v: NSView) { for s in v.subviews where !s.isHidden { if let w = s as? WKWebView { webs.append(w) } else { walk(s) } } }
+        walk(frameView)
+        func step(_ k: Int) {
+            if k >= webs.count { return done(ctx.makeImage()) }
+            let wv = webs[k]
+            Snap.visible(wv) { img in
+                if let img = img {
+                    let r = wv.convert(wv.bounds, to: nil)
+                    ctx.draw(img, in: CGRect(x: r.minX * scale, y: r.minY * scale, width: r.width * scale, height: r.height * scale))
+                }
+                step(k + 1)
+            }
+        }
+        step(0)
+    }
+}

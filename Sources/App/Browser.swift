@@ -1,0 +1,601 @@
+import AppKit
+import WebKit
+
+/// One browser window: vertical tabs on the left, toolbar + favorites bar on top, the page, and the agent panel on the right.
+final class BrowserWindowController: NSWindowController, NSWindowDelegate {
+    unowned let app: AppDelegate
+    let isPrivate: Bool
+    let isPopup: Bool
+    private(set) var tabs: [Tab] = []
+    private(set) var selectedIndex = -1
+    var current: Tab? { selectedIndex >= 0 && selectedIndex < tabs.count ? tabs[selectedIndex] : nil }
+
+    let root = RootView()
+    private(set) var sidebar: TabSidebar!
+    private(set) var toolbar: Toolbar!
+    private(set) var favbar: FavoritesBar!
+    let contentHost = NSView()
+    private var infobars: [Infobar] = []
+    private(set) var findBar: FindBar?
+    private(set) var agent: AgentPanel?
+    private let divider = SidebarDivider()
+    var recording: Recording?
+    var recTimer: Timer?
+
+    init(app: AppDelegate, isPrivate: Bool, popup: Bool = false, frame: NSRect? = nil) {
+        self.app = app; self.isPrivate = isPrivate; self.isPopup = popup
+        let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        let rect = frame ?? NSRect(x: 0, y: 0, width: 1280, height: 820)
+        let w = NSWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
+        w.titlebarAppearsTransparent = true
+        w.titleVisibility = .hidden
+        w.minSize = NSSize(width: popup ? 320 : 560, height: 360)
+        w.isMovableByWindowBackground = false
+        w.tabbingMode = .disallowed
+        w.isReleasedWhenClosed = false
+        super.init(window: w)
+        w.delegate = self
+        sidebar = TabSidebar(browser: self)
+        toolbar = Toolbar(browser: self)
+        favbar = FavoritesBar(browser: self)
+        root.browser = self
+        root.addSubview(sidebar)
+        root.addSubview(contentHost)
+        root.addSubview(toolbar)
+        root.addSubview(favbar)
+        root.addSubview(divider)
+        divider.browser = self
+        contentHost.wantsLayer = true
+        w.contentView = root
+        if frame == nil { w.center() }
+        if popup { w.setContentSize(rect.size) }
+        sidebar.collapsed = Store.shared.settings.sidebarCollapsed
+        if isPrivate { root.privateTint = true }
+        applyTheme()
+        NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged), name: .ternSettings, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(faviconChanged), name: .ternFavicon, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(downloadsChanged), name: .ternDownloads, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(favoritesChanged), name: .ternFavorites, object: nil)
+        toolbar.downloads.isHidden = Downloads.shared.items.isEmpty
+        if app.scripted { root.solidBackground = true }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    var sidebarWidth: CGFloat {
+        if isPopup { return 0 }
+        return sidebar.collapsed ? 52 : CGFloat(Store.shared.settings.sidebarWidth)
+    }
+
+    func layoutAll() {
+        let b = root.bounds
+        let full = window?.styleMask.contains(.fullScreen) ?? false
+        let sw = sidebarWidth
+        let aw: CGFloat = agent.map { $0.isHidden ? 0 : $0.width } ?? 0
+        sidebar.isHidden = isPopup
+        sidebar.headerHeight = 40
+        sidebar.frame = NSRect(x: 0, y: 0, width: sw, height: b.height)
+        divider.frame = NSRect(x: sw - 3, y: 0, width: 6, height: b.height)
+        divider.isHidden = isPopup || sidebar.collapsed
+        let mx = sw, mw = b.width - sw - aw
+        var top = b.height
+        let tbh: CGFloat = 40
+        toolbar.leftInset = (isPopup || (sidebar.collapsed && !full)) ? (full ? 0 : 72) - (isPopup ? 0 : 0) : 0
+        if isPopup && !full { toolbar.leftInset = 72 }
+        toolbar.frame = NSRect(x: mx, y: top - tbh, width: mw, height: tbh); top -= tbh
+        let showFav = !isPopup && Store.shared.settings.showFavoritesBar
+        favbar.isHidden = !showFav
+        if showFav { favbar.frame = NSRect(x: mx, y: top - 28, width: mw, height: 28); top -= 28 }
+        for ib in infobars { ib.frame = NSRect(x: mx, y: top - 36, width: mw, height: 36); top -= 36 }
+        contentHost.frame = NSRect(x: mx, y: 0, width: mw, height: max(0, top))
+        current?.webView?.frame = contentHost.bounds
+        if let f = findBar { f.frame = NSRect(x: contentHost.frame.maxX - 372, y: top - 48, width: 360, height: 40) }
+        if let a = agent, !a.isHidden { a.frame = NSRect(x: b.width - aw, y: 0, width: aw, height: b.height) }
+        if !full && !isPopup { positionTrafficLights() }
+    }
+
+    func positionTrafficLights() {
+        guard let w = window, let close = w.standardWindowButton(.closeButton), let container = close.superview?.superview else { return }
+        let h: CGFloat = 40
+        var f = container.frame
+        f.size.height = h; f.origin.y = w.frame.height - h
+        container.frame = f
+        let types: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        for (i, t) in types.enumerated() {
+            guard let b = w.standardWindowButton(t) else { continue }
+            b.setFrameOrigin(NSPoint(x: 14 + CGFloat(i) * 20, y: (h - b.frame.height) / 2))
+        }
+    }
+
+    func windowDidResize(_ n: Notification) { layoutAll() }
+    func windowDidExitFullScreen(_ n: Notification) { layoutAll() }
+    func windowDidEnterFullScreen(_ n: Notification) { layoutAll() }
+    func windowDidBecomeKey(_ n: Notification) { app.lastKey = self; current?.lastViewed = Date() }
+
+    func windowWillClose(_ n: Notification) {
+        recording?.stop { _, _ in }
+        agent?.stop()
+        for t in tabs { app.rememberClosed(t, from: self) }
+        tabs.forEach { $0.sleep() }
+        app.windowClosed(self)
+    }
+
+    @objc func settingsChanged() {
+        sidebar.collapsed = Store.shared.settings.sidebarCollapsed
+        applyTheme()
+        layoutAll()
+    }
+    @objc func faviconChanged() { sidebar.reload() }
+    @objc func favoritesChanged() { updateToolbar() }
+    @objc func downloadsChanged() {
+        let show = !Downloads.shared.items.isEmpty
+        if toolbar.downloads.isHidden == show { toolbar.downloads.isHidden = !show; toolbar.needsLayout = true }
+        toolbar.downloads.contentTintColor = Downloads.shared.active ? .controlAccentColor : .secondaryLabelColor
+    }
+
+    func applyTheme() {
+        switch Store.shared.settings.theme {
+        case "light": window?.appearance = NSAppearance(named: .aqua)
+        case "dark": window?.appearance = NSAppearance(named: .darkAqua)
+        default: window?.appearance = nil
+        }
+    }
+
+    // MARK: tabs
+
+    var pinnedCount: Int { tabs.filter { $0.pinned }.count }
+
+    @discardableResult
+    func addTab(url: URL?, title: String = "", pinned: Bool = false, lastViewed: Date = Date(), popup: WKWebViewConfiguration? = nil, background: Bool, at index: Int? = nil, after: Tab? = nil) -> Tab {
+        let t = Tab(owner: self, url: url, title: title, pinned: pinned, lastViewed: lastViewed, isPrivate: isPrivate, popup: popup)
+        var i = index ?? (after.flatMap { a in tabs.firstIndex { $0 === a }.map { $0 + 1 } } ?? tabs.count)
+        if after != nil { while i < tabs.count && tabs[i].openerID == after!.id { i += 1 } }
+        i = pinned ? min(i, pinnedCount) : max(i, pinnedCount)
+        i = min(i, tabs.count)
+        t.openerID = after?.id
+        tabs.insert(t, at: i)
+        if selectedIndex >= i { selectedIndex += 1 }
+        sidebar.reload()
+        if !background || selectedIndex < 0 { select(i) }
+        app.sessionChanged()
+        return t
+    }
+
+    func openTab(_ u: URL, background: Bool, after: Tab?) {
+        addTab(url: u, background: background, after: after ?? current)
+    }
+
+    @objc func newTab() {
+        addTab(url: URL(string: "tern://newtab"), background: false)
+        DispatchQueue.main.async { self.toolbar.address.focus() }
+    }
+
+    func select(_ i: Int) {
+        guard i >= 0, i < tabs.count else { return }
+        let old = current
+        if old !== tabs[i] { old?.lastViewed = Date() }
+        old?.webView?.removeFromSuperview()
+        selectedIndex = i
+        let t = tabs[i]
+        t.lastViewed = Date()
+        let wv = t.ensureWebView()
+        wv.frame = contentHost.bounds
+        contentHost.addSubview(wv)
+        if let f = findBar { root.addSubview(f, positioned: .above, relativeTo: nil) }
+        sidebar.reload()
+        sidebar.scrollToSelected()
+        updateToolbar()
+        if t.url?.scheme == "tern" && t.url?.host == "newtab" { DispatchQueue.main.async { self.toolbar.address.focus() } }
+        else { window?.makeFirstResponder(wv) }
+        agent?.tabChanged()
+        app.sessionChanged()
+    }
+
+    func reveal(_ t: Tab) { if let i = tabs.firstIndex(where: { $0 === t }) { select(i) } }
+
+    func close(_ t: Tab) {
+        guard let i = tabs.firstIndex(where: { $0 === t }) else { return }
+        if t.recording { stopRecording() }
+        app.rememberClosed(t, from: self)
+        let wasSelected = i == selectedIndex
+        t.sleep()
+        tabs.remove(at: i)
+        if tabs.isEmpty { selectedIndex = -1; window?.close(); return }
+        if wasSelected {
+            selectedIndex = -1
+            let opener = t.openerID.flatMap { id in tabs.firstIndex { $0.id == id } }
+            select(i < tabs.count ? i : (opener ?? tabs.count - 1))
+        } else if i < selectedIndex { selectedIndex -= 1; sidebar.reload() }
+        else { sidebar.reload() }
+        app.sessionChanged()
+    }
+
+    /// Takes a tab out of this window without closing its page (used to move it to another window).
+    func detach(_ t: Tab) -> Tab? {
+        guard let i = tabs.firstIndex(where: { $0 === t }) else { return nil }
+        t.webView?.removeFromSuperview()
+        tabs.remove(at: i)
+        if tabs.isEmpty { selectedIndex = -1; window?.close(); return t }
+        if i == selectedIndex { selectedIndex = -1; select(min(i, tabs.count - 1)) } else if i < selectedIndex { selectedIndex -= 1 }
+        sidebar.reload()
+        return t
+    }
+
+    func adopt(_ t: Tab) {
+        t.owner = self
+        tabs.append(t)
+        sidebar.reload()
+        select(tabs.count - 1)
+    }
+
+    func moveTab(from: Int, to: Int) {
+        guard from >= 0, from < tabs.count else { return }
+        let t = tabs[from]
+        let sel = current
+        var dest = to > from ? to - 1 : to
+        let pc = pinnedCount - (t.pinned ? 1 : 0)
+        dest = t.pinned ? min(dest, pc) : max(dest, pc)
+        tabs.remove(at: from)
+        tabs.insert(t, at: min(dest, tabs.count))
+        selectedIndex = tabs.firstIndex { $0 === sel } ?? 0
+        sidebar.reload()
+        app.sessionChanged()
+    }
+
+    func tabChanged(_ t: Tab) {
+        if let i = tabs.firstIndex(where: { $0 === t }) { sidebar.reloadTab(i) }
+        if t === current { updateToolbar(); agent?.tabChanged() }
+        app.sessionChanged()
+    }
+
+    func tabProgress(_ t: Tab) { if t === current { toolbar.setProgress(t.progress, loading: t.isLoading) } }
+
+    func updateToolbar() {
+        let t = current
+        toolbar.back.isEnabled = t?.webView?.canGoBack ?? false
+        toolbar.forward.isEnabled = t?.webView?.canGoForward ?? false
+        let loading = t?.isLoading ?? false
+        toolbar.reload.image = sym(loading ? "xmark" : "arrow.clockwise", loading ? 13 : 14)
+        toolbar.reload.toolTip = loading ? "Stop" : "Reload (⌘R)"
+        toolbar.setProgress(t?.progress ?? 0, loading: loading)
+        toolbar.address.show(url: t?.url, secure: t?.url?.scheme == "https", isPrivate: isPrivate)
+        let fav = t?.url.flatMap { Favorites.find(url: $0.absoluteString, in: Store.shared.favorites) } != nil
+        toolbar.address.star.image = sym(fav ? "star.fill" : "star", 13)
+        toolbar.address.star.contentTintColor = fav ? .systemYellow : .secondaryLabelColor
+        toolbar.address.star.isHidden = t?.url == nil || t?.url?.scheme == "tern"
+        let hasLogins = !(t.map { Vault.shared.data.logins(for: $0.host) }?.isEmpty ?? true)
+        let showKey = !isPrivate && (t?.hasLoginForm == true || t?.hasOTPField == true || hasLogins)
+        if toolbar.address.key.isHidden == showKey { toolbar.address.key.isHidden = !showKey; toolbar.address.needsLayout = true }
+        let z = t?.webView?.pageZoom ?? 1
+        toolbar.address.zoom.isHidden = abs(z - 1) < 0.01
+        toolbar.address.zoom.title = "\(Int((z * 100).rounded()))%"
+        toolbar.address.needsLayout = true
+        window?.title = t?.displayTitle ?? "Tern"
+    }
+
+    func navigate(to u: URL) {
+        guard let t = current else { return openTab(u, background: false, after: nil) }
+        t.load(u)
+        window?.makeFirstResponder(t.webView)
+    }
+
+    // MARK: toolbar actions
+
+    @objc func goBack() { current?.webView?.goBack() }
+    @objc func goForward() { current?.webView?.goForward() }
+    @objc func reloadOrStop() { if current?.isLoading == true { current?.webView?.stopLoading() } else { current?.webView?.reload() } }
+    @objc func reloadHard() { current?.webView?.reloadFromOrigin() }
+    @objc func goHome() { navigate(to: URL(string: "tern://newtab")!) }
+    @objc func focusAddress() { toolbar.address.focus() }
+    @objc func closeCurrentTab() { if let t = current { close(t) } else { window?.close() } }
+    @objc func nextTab() { if !tabs.isEmpty { select((selectedIndex + 1) % tabs.count) } }
+    @objc func prevTab() { if !tabs.isEmpty { select((selectedIndex - 1 + tabs.count) % tabs.count) } }
+    @objc func selectTabN(_ s: NSMenuItem) { let n = s.tag; if n == 9 { select(tabs.count - 1) } else if n - 1 < tabs.count { select(n - 1) } }
+
+    @objc func toggleCollapse() { Store.shared.settings.sidebarCollapsed.toggle() }
+    @objc func toggleFavoritesBar() { Store.shared.settings.showFavoritesBar.toggle() }
+
+    static let zoomSteps: [CGFloat] = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3]
+    @objc func zoomIn() { zoomStep(1) }
+    @objc func zoomOut() { zoomStep(-1) }
+    @objc func zoomReset() { setZoom(1) }
+    func zoomStep(_ d: Int) {
+        let z = current?.webView?.pageZoom ?? 1
+        let steps = BrowserWindowController.zoomSteps
+        let i = steps.firstIndex { $0 >= z - 0.001 } ?? 5
+        let ni = d > 0 ? min(steps.count - 1, (steps[i] > z + 0.001 ? i : i + 1)) : max(0, i - 1)
+        setZoom(steps[ni])
+    }
+    func setZoom(_ z: CGFloat) {
+        guard let wv = current?.webView else { return }
+        wv.pageZoom = z
+        if let h = current?.url?.host { UserDefaults.standard.set(Double(z), forKey: "zoom." + h) }
+        updateToolbar()
+    }
+
+    @objc func toggleFavorite() {
+        guard let t = current, let u = t.url, u.scheme != "tern" else { return }
+        if let f = Favorites.find(url: u.absoluteString, in: Store.shared.favorites) {
+            Favorites.remove(f.id, from: &Store.shared.favorites)
+            info("Removed from favorites.", icon: "star.slash", autoHide: 4)
+        } else {
+            let f = Favorite(title: t.displayTitle, url: u.absoluteString)
+            Store.shared.favorites.append(f)
+            info("Added “\(t.displayTitle)” to the favorites bar.", icon: "star.fill", buttons: [("Edit", { [weak self] in
+                self?.favbar.ask("Edit favorite", fields: [("Name", f.title), ("URL", f.url ?? "")]) { v in Favorites.update(f.id, in: &Store.shared.favorites) { x in x.title = v[0]; x.url = v[1] } }
+            }), ("Undo", { Favorites.remove(f.id, from: &Store.shared.favorites) })], autoHide: 6)
+        }
+        updateToolbar()
+    }
+
+    @objc func showDownloads(_ b: NSButton) {
+        let p = NSPopover(); p.behavior = .transient; p.contentViewController = DownloadsView()
+        p.show(relativeTo: b.bounds, of: b, preferredEdge: .maxY)
+    }
+
+    // MARK: menus
+
+    @objc func showMoreMenu(_ b: NSButton) {
+        let m = NSMenu()
+        func add(_ t: String, _ s: Selector, _ key: String = "", _ img: String? = nil, target: AnyObject? = nil) {
+            let i = m.addItem(withTitle: t, action: s, keyEquivalent: "")
+            i.target = target ?? self
+            if let im = img { i.image = sym(im, 13) }
+            if !key.isEmpty { i.toolTip = key }
+        }
+        add("New Tab", #selector(newTab), "⌘T", "plus.square.on.square")
+        add("New Window", #selector(AppDelegate.newWindow as (AppDelegate) -> () -> Void), "⌘N", "macwindow", target: app)
+        add("New Private Window", #selector(AppDelegate.newPrivateWindow), "⇧⌘N", "eyeglasses", target: app)
+        m.addItem(.separator())
+        let z = current?.webView?.pageZoom ?? 1
+        add("Zoom In", #selector(zoomIn), "⌘+", "plus.magnifyingglass")
+        add("Zoom Out", #selector(zoomOut), "⌘−", "minus.magnifyingglass")
+        add("Actual Size (\(Int(z * 100))%)", #selector(zoomReset), "⌘0", "1.magnifyingglass")
+        m.addItem(.separator())
+        add("Find on Page…", #selector(showFind), "⌘F", "text.magnifyingglass")
+        add("Export Page as Markdown…", #selector(exportMarkdown), "⇧⌘E", "doc.richtext")
+        add("Copy Page as Markdown", #selector(copyMarkdown), "", "doc.on.clipboard")
+        add("Print…", #selector(printPage), "⌘P", "printer")
+        m.addItem(.separator())
+        add("History", #selector(showHistory), "⌘Y", "clock")
+        add("Passwords & Authenticator", #selector(AppDelegate.showWallet), "⌥⌘P", "key", target: app)
+        add(Store.shared.settings.showFavoritesBar ? "Hide Favorites Bar" : "Show Favorites Bar", #selector(toggleFavoritesBar), "⇧⌘B", "star")
+        add(sidebar.collapsed ? "Expand Tabs" : "Collapse Tabs", #selector(toggleCollapse), "⌥⌘S", "sidebar.left")
+        add("Web Inspector", #selector(inspect), "⌥⌘I", "hammer")
+        m.addItem(.separator())
+        add("Settings…", #selector(AppDelegate.showSettings), "⌘,", "gearshape", target: app)
+        add("Tern Guide", #selector(AppDelegate.showGuide), "", "questionmark.circle", target: app)
+        m.popUp(positioning: nil, at: NSPoint(x: 0, y: b.bounds.height + 4), in: b)
+    }
+
+    @objc func showKeyMenu(_ b: NSButton) {
+        guard let t = current else { return }
+        let m = NSMenu()
+        let logins = Vault.shared.data.logins(for: t.host)
+        if !logins.isEmpty {
+            m.addItem(withTitle: "Fill sign-in", action: nil, keyEquivalent: "").isEnabled = false
+            for l in logins {
+                let i = m.addItem(withTitle: l.username.isEmpty ? "(no username) · \(l.host)" : "\(l.username) · \(l.host)", action: #selector(fillLogin(_:)), keyEquivalent: "")
+                i.target = self; i.representedObject = l.id; i.image = sym("person.crop.circle", 13)
+            }
+        } else if t.hasLoginForm {
+            m.addItem(withTitle: "No saved passwords for \(HostMatch.normalize(t.host))", action: nil, keyEquivalent: "").isEnabled = false
+        }
+        let otps = Vault.shared.data.otps
+        let matching = otps.filter { HostMatch.issuer($0.issuer, matches: t.host) }
+        let shown = matching.isEmpty && t.hasOTPField ? otps : matching
+        if !shown.isEmpty {
+            m.addItem(.separator())
+            m.addItem(withTitle: "Authenticator codes", action: nil, keyEquivalent: "").isEnabled = false
+            for e in shown.prefix(12) {
+                let code = TOTP.code(e)
+                let pretty = code.count == 6 ? "\(code.prefix(3)) \(code.suffix(3))" : code
+                let i = m.addItem(withTitle: "\(pretty)  \(e.issuer.isEmpty ? e.account : e.issuer)  (\(TOTP.remaining(e))s)", action: #selector(fillCode(_:)), keyEquivalent: "")
+                i.target = self; i.representedObject = e.id; i.image = sym("clock.badge.checkmark", 13)
+                i.toolTip = t.hasOTPField ? "Fill the code on the page (also copies it)" : "Copy the code"
+            }
+        }
+        if t.hasLoginForm {
+            m.addItem(.separator())
+            let g = m.addItem(withTitle: "Suggest a strong password", action: #selector(suggestPassword), keyEquivalent: "")
+            g.target = self; g.image = sym("wand.and.stars", 13)
+        }
+        m.addItem(.separator())
+        let o = m.addItem(withTitle: "Passwords & Authenticator…", action: #selector(AppDelegate.showWallet), keyEquivalent: ""); o.target = app
+        m.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: b)
+    }
+
+    @objc func fillLogin(_ i: NSMenuItem) {
+        guard let id = i.representedObject as? String, let l = Vault.shared.data.logins.first(where: { $0.id == id }) else { return }
+        current?.fill(l)
+    }
+    @objc func fillCode(_ i: NSMenuItem) {
+        guard let id = i.representedObject as? String, let e = Vault.shared.data.otps.first(where: { $0.id == id }) else { return }
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(TOTP.code(e), forType: .string)
+        if current?.hasOTPField == true { current?.fillOTP(e) } else { info("Code copied.", icon: "doc.on.doc", autoHide: 3) }
+    }
+    @objc func suggestPassword() {
+        let pw = PasswordGen.make()
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(pw, forType: .string)
+        current?.webView?.callAsyncJavaScript("const f=[...document.querySelectorAll('input[type=password]')].filter(e=>!e.value); f.forEach(e=>{const s=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set; s.call(e,p); e.dispatchEvent(new Event('input',{bubbles:true}));}); return f.length", arguments: ["p": pw], in: current?.loginFrame, in: Web.shared.world) { _ in }
+        info("A strong password was filled and copied. Tern will offer to save it when you submit.", icon: "wand.and.stars", autoHide: 6)
+    }
+
+    // MARK: infobars
+
+    func info(_ msg: String, icon: String = "info.circle", buttons: [(String, () -> Void)] = [], autoHide: Double? = 8) {
+        let ib = Infobar(msg, icon: icon, buttons: buttons, autoHide: autoHide)
+        ib.onClose = { [weak self, weak ib] in
+            guard let self = self, let ib = ib else { return }
+            self.infobars.removeAll { $0 === ib }; ib.removeFromSuperview(); self.layoutAll()
+        }
+        if infobars.count >= 3 { infobars.first?.dismiss() }
+        infobars.append(ib)
+        root.addSubview(ib)
+        layoutAll()
+    }
+
+    func offerSavePassword(_ t: Tab, host: String, username: String, password: String, update: Bool) {
+        let who = username.isEmpty ? "" : " for \(username)"
+        info(update ? "Update the saved password\(who) on \(host)?" : "Save the password\(who) on \(host)?", icon: "key.fill", buttons: [
+            (update ? "Update" : "Save", { [weak self] in
+                Vault.shared.update { $0.save(host: host, username: username, password: password) }
+                self?.updateToolbar()
+            }),
+            ("Never for this site", { Vault.shared.update { $0.never.append(host) } }),
+        ], autoHide: nil)
+    }
+
+    // MARK: find
+
+    @objc func showFind() {
+        if findBar == nil { let f = FindBar(browser: self); findBar = f; root.addSubview(f); layoutAll() }
+        root.addSubview(findBar!, positioned: .above, relativeTo: nil)
+        window?.makeFirstResponder(findBar?.field)
+        if let s = findBar?.field.stringValue, !s.isEmpty { findBar?.field.currentEditor()?.selectAll(nil) }
+    }
+    @objc func findNextMatch() { if findBar == nil { showFind() } else { findBar?.findNext() } }
+    @objc func findPrevMatch() { findBar?.findPrev() }
+    func hideFind() {
+        findBar?.removeFromSuperview(); findBar = nil
+        current?.webView?.evaluateJavaScript("getSelection().removeAllRanges()", completionHandler: nil)
+        window?.makeFirstResponder(current?.webView)
+    }
+
+    // MARK: page actions
+
+    @objc func showHistory() { openTab(URL(string: "tern://history")!, background: false, after: current) }
+    @objc func inspect() {
+        // WebKit opens the inspector from the context menu ("Inspect Element"); this shows it directly when the private API exists.
+        guard let wv = current?.webView else { return }
+        let sel = NSSelectorFromString("_inspector")
+        if wv.responds(to: sel), let ins = wv.perform(sel)?.takeUnretainedValue() as? NSObject, ins.responds(to: NSSelectorFromString("show")) { ins.perform(NSSelectorFromString("show")) }
+        else { info("Right-click the page and choose “Inspect Element”.", icon: "hammer") }
+    }
+    @objc func printPage() {
+        guard let wv = current?.webView, let w = window else { return }
+        let op = wv.printOperation(with: NSPrintInfo.shared)
+        op.view?.frame = wv.bounds
+        op.runModal(for: w, delegate: nil, didRun: nil, contextInfo: nil)
+    }
+    @objc func exportMarkdown() {
+        guard let t = current else { return }
+        Markdown.of(t, full: false) { [weak self] r in
+            guard let self = self, let w = self.window else { return }
+            switch r {
+            case .failure(let e): self.info("Could not read the page: \(e.localizedDescription)", icon: "exclamationmark.triangle")
+            case .success(let md):
+                let p = NSSavePanel()
+                p.nameFieldStringValue = Markdown.fileName(t.displayTitle)
+                p.allowedFileTypes = ["md"]
+                p.directoryURL = Store.shared.downloads
+                let full = NSButton(checkboxWithTitle: "Whole page (not just the article)", target: nil, action: nil)
+                p.accessoryView = full
+                p.beginSheetModal(for: w) { resp in
+                    guard resp == .OK, let u = p.url else { return }
+                    let write: (String) -> Void = { s in
+                        do { try s.write(to: u, atomically: true, encoding: .utf8)
+                            self.info("Saved \(u.lastPathComponent)", icon: "doc.richtext", buttons: [("Show in Finder", { NSWorkspace.shared.activateFileViewerSelecting([u]) }), ("Open", { NSWorkspace.shared.open(u) })])
+                        } catch { self.info("Could not save: \(error.localizedDescription)", icon: "exclamationmark.triangle") }
+                    }
+                    if full.state == .on { Markdown.of(t, full: true) { r2 in if case .success(let s) = r2 { write(s) } } } else { write(md) }
+                }
+            }
+        }
+    }
+    @objc func copyMarkdown() {
+        guard let t = current else { return }
+        Markdown.of(t, full: false) { [weak self] r in
+            if case .success(let md) = r {
+                NSPasteboard.general.clearContents(); NSPasteboard.general.setString(md, forType: .string)
+                self?.info("Copied \(md.count) characters of Markdown.", icon: "doc.on.clipboard", autoHide: 4)
+            } else if case .failure(let e) = r { self?.info("Could not read the page: \(e.localizedDescription)", icon: "exclamationmark.triangle") }
+        }
+    }
+
+    // MARK: agent
+
+    @objc func toggleAgent() {
+        if agent == nil { let a = AgentPanel(browser: self); agent = a; root.addSubview(a); a.isHidden = true }
+        agent!.isHidden.toggle()
+        toolbar.agent.contentTintColor = agent!.isHidden ? .secondaryLabelColor : .controlAccentColor
+        (toolbar.agent as? HoverButton)?.active = !agent!.isHidden
+        layoutAll()
+        if !agent!.isHidden { agent!.focusInput() }
+    }
+
+    // MARK: tab context menu
+
+    private func tab(_ i: NSMenuItem) -> Tab? { i.representedObject as? Tab }
+    @objc func menuTogglePin(_ i: NSMenuItem) {
+        guard let t = tab(i), let from = tabs.firstIndex(where: { $0 === t }) else { return }
+        let sel = current
+        tabs.remove(at: from)
+        t.pinned.toggle()
+        let pc = tabs.filter { $0.pinned }.count
+        tabs.insert(t, at: t.pinned ? pc : pc)
+        selectedIndex = tabs.firstIndex { $0 === sel } ?? 0
+        sidebar.reload(); app.sessionChanged()
+    }
+    @objc func menuDuplicate(_ i: NSMenuItem) { if let t = tab(i), let u = t.url { addTab(url: u, title: t.title, background: false, after: t) } }
+    @objc func menuFavorite(_ i: NSMenuItem) {
+        guard let t = tab(i), let u = t.url, Favorites.find(url: u.absoluteString, in: Store.shared.favorites) == nil else { return }
+        Store.shared.favorites.append(Favorite(title: t.displayTitle, url: u.absoluteString))
+    }
+    @objc func menuCopyLink(_ i: NSMenuItem) { if let u = tab(i)?.url { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u.absoluteString, forType: .string) } }
+    @objc func menuMoveToWindow(_ i: NSMenuItem) { if let t = tab(i), tabs.count > 1, let d = detach(t) { app.newWindow(with: d, isPrivate: isPrivate) } }
+    @objc func menuSleep(_ i: NSMenuItem) { tab(i)?.sleep(); sidebar.reload() }
+    @objc func menuClose(_ i: NSMenuItem) { if let t = tab(i) { close(t) } }
+    @objc func menuCloseOthers(_ i: NSMenuItem) { guard let t = tab(i) else { return }; for x in tabs where x !== t && !x.pinned { close(x) } }
+    @objc func menuCloseBelow(_ i: NSMenuItem) { guard let t = tab(i), let idx = tabs.firstIndex(where: { $0 === t }) else { return }; for x in tabs[(idx + 1)...] { close(x) } }
+
+    // MARK: session
+
+    func saved() -> SavedWindow {
+        SavedWindow(tabs: tabs.filter { $0.url?.scheme != "about" }.map { $0.saved() }, selected: max(0, selectedIndex), frame: window.map { NSStringFromRect($0.frame) })
+    }
+}
+
+/// Lays out the window and paints the sidebar tint for private windows.
+final class RootView: NSView {
+    weak var browser: BrowserWindowController?
+    var privateTint = false { didSet { needsDisplay = true } }
+    var solidBackground = false
+    override var isFlipped: Bool { false }
+    override func layout() { super.layout(); browser?.layoutAll() }
+    override func draw(_ r: NSRect) {
+        NSColor.windowBackgroundColor.setFill(); bounds.fill()
+        if let b = browser {
+            if solidBackground {
+                (effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.16, alpha: 1) : NSColor(white: 0.93, alpha: 1)).setFill()
+                NSRect(x: 0, y: 0, width: b.sidebarWidth, height: bounds.height).fill()
+            }
+            if privateTint {
+                NSColor.systemPurple.withAlphaComponent(0.10).setFill()
+                NSRect(x: 0, y: 0, width: b.sidebarWidth, height: bounds.height).fill()
+            }
+        }
+    }
+    override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
+}
+
+/// Drag the sidebar's edge to resize it.
+final class SidebarDivider: NSView {
+    weak var browser: BrowserWindowController?
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
+    override func mouseDragged(with e: NSEvent) {
+        guard let b = browser else { return }
+        let x = convert(e.locationInWindow, from: nil).x + frame.minX
+        Store.shared.settings.sidebarWidth = Double(min(420, max(170, x)))
+        b.layoutAll()
+    }
+}
+
+enum PasswordGen {
+    static func make(length: Int = 18) -> String {
+        let sets = ["abcdefghijkmnopqrstuvwxyz", "ABCDEFGHJKLMNPQRSTUVWXYZ", "23456789", "-_.!@#"]
+        let all = Array(sets.joined())
+        var out = sets.map { s -> Character in let a = Array(s); return a[Int.random(in: 0..<a.count)] }
+        while out.count < length { out.append(all[Int.random(in: 0..<all.count)]) }
+        return String(out.shuffled())
+    }
+}

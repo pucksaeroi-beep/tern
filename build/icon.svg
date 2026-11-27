@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#34dcc6"/>
+      <stop offset=".5" stop-color="#1690d0"/>
+      <stop offset="1" stop-color="#16348a"/>
+    </linearGradient>
+    <radialGradient id="glow" cx=".28" cy=".22" r=".7">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".35"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="wing" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#dfeefa"/>
+    </linearGradient>
+    <clipPath id="sq"><path d="M512 100c218 0 312 0 362 50s50 144 50 362 0 312-50 362-144 50-362 50-312 0-362-50-50-144-50-362 0-312 50-362 144-50 362-50z"/></clipPath>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#061a4f" flood-opacity=".38"/></filter>
+  </defs>
+  <g clip-path="url(#sq)">
+    <rect width="1024" height="1024" fill="url(#bg)"/>
+    <rect width="1024" height="1024" fill="url(#glow)"/>
+    <path d="M100 760c140-50 270-50 410 0s260 50 414 0v164H100z" fill="#fff" opacity=".10"/>
+    <path d="M100 830c140-36 270-36 410 0s260 36 414 0" stroke="#fff" stroke-opacity=".22" stroke-width="14" fill="none"/>
+    <g filter="url(#sh)">
+      <!-- far wing -->
+      <path d="M520 520 C 470 420 400 330 300 250 C 420 300 520 370 590 470 Z" fill="#cfe3f5"/>
+      <!-- forked tail -->
+      <path d="M380 585 C 300 610 230 640 160 690 C 250 665 320 640 400 615 Z" fill="#fff"/>
+      <path d="M390 600 C 320 650 270 700 225 770 C 300 715 350 670 420 625 Z" fill="#eaf3fb"/>
+      <!-- body -->
+      <path d="M360 600 C 450 560 560 505 660 465 C 700 449 735 446 760 452 C 778 457 786 470 772 482 C 752 499 720 508 690 520 C 590 562 480 600 400 622 C 375 629 352 622 360 600 Z" fill="url(#wing)"/>
+      <!-- near wing -->
+      <path d="M540 545 C 640 470 750 380 880 300 C 820 400 730 500 620 572 Z" fill="#fff"/>
+      <!-- cap, eye and beak -->
+      <path d="M690 466 C 712 447 742 440 764 450 C 772 454 776 460 774 466 C 748 462 718 466 690 476 Z" fill="#17213a"/>
+      <circle cx="742" cy="459" r="6" fill="#fff"/>
+      <path d="M770 462 L 846 452 L 772 480 Z" fill="#ff8a3d"/>
+    </g>
+  </g>
+</svg>

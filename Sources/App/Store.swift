@@ -1,0 +1,338 @@
+import AppKit
+import SQLite3
+import Security
+
+extension Notification.Name {
+    static let ternSettings = Notification.Name("tern.settings")
+    static let ternFavorites = Notification.Name("tern.favorites")
+    static let ternVault = Notification.Name("tern.vault")
+    static let ternActivity = Notification.Name("tern.activity")
+    static let ternDownloads = Notification.Name("tern.downloads")
+    static let ternFavicon = Notification.Name("tern.favicon")
+}
+
+let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
+
+/// Settings, favorites and the session, as JSON files in ~/Library/Application Support/Tern (or $TERN_USER_DATA).
+final class Store {
+    static let shared = Store()
+    let dir: URL
+    let custom: Bool   // TERN_USER_DATA is set (tests, demo, screenshots): never touch the real Keychain
+    let demo = ProcessInfo.processInfo.environment["TERN_DEMO"] == "1"
+
+    var settings: Settings { didSet { if settings != oldValue { write(settings, "settings.json"); NotificationCenter.default.post(name: .ternSettings, object: nil) } } }
+    var favorites: [Favorite] { didSet { write(favorites, "favorites.json"); NotificationCenter.default.post(name: .ternFavorites, object: nil) } }
+
+    private init() {
+        if let p = ProcessInfo.processInfo.environment["TERN_USER_DATA"], !p.isEmpty {
+            dir = URL(fileURLWithPath: (p as NSString).expandingTildeInPath); custom = true
+        } else {
+            dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Tern"); custom = false
+        }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        settings = Store.read(Settings.self, dir.appendingPathComponent("settings.json")) ?? Settings()
+        favorites = Store.read([Favorite].self, dir.appendingPathComponent("favorites.json")) ?? []
+        if !FileManager.default.fileExists(atPath: dir.appendingPathComponent("settings.json").path) { write(settings, "settings.json") }
+    }
+
+    static func read<T: Decodable>(_ t: T.Type, _ url: URL) -> T? {
+        guard let d = try? Data(contentsOf: url) else { return nil }
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .secondsSince1970
+        return try? dec.decode(t, from: d)
+    }
+
+    func write<T: Encodable>(_ v: T, _ name: String) {
+        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]; enc.dateEncodingStrategy = .secondsSince1970
+        if let d = try? enc.encode(v) { try? d.write(to: dir.appendingPathComponent(name), options: .atomic) }
+    }
+
+    func loadSession() -> [SavedWindow] { Store.read([SavedWindow].self, dir.appendingPathComponent("session.json")) ?? [] }
+    func saveSession(_ w: [SavedWindow]) { write(w, "session.json") }
+
+    func folder(_ path: String) -> URL {
+        let u = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }
+    var downloads: URL { folder(settings.downloadsDir) }
+    var recordings: URL { folder(settings.recordingsDir) }
+    var engine: SearchEngine { SearchEngine.byId(settings.searchEngine) }
+
+    /// A file name that does not exist yet in `dir`.
+    func unique(_ name: String, in dir: URL) -> URL {
+        let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
+        var u = dir.appendingPathComponent(name), i = 2
+        while FileManager.default.fileExists(atPath: u.path) { u = dir.appendingPathComponent(ext.isEmpty ? "\(base) (\(i))" : "\(base) (\(i)).\(ext)"); i += 1 }
+        return u
+    }
+}
+
+// MARK: - History (SQLite)
+
+final class History {
+    static let shared = History()
+    private var db: OpaquePointer?
+    struct Item { let url: String; let title: String; let visits: Int; let last: Date }
+
+    private init() {
+        let path = Store.shared.dir.appendingPathComponent("history.sqlite").path
+        if sqlite3_open(path, &db) != SQLITE_OK { db = nil; return }
+        exec("PRAGMA journal_mode=WAL")
+        exec("CREATE TABLE IF NOT EXISTS visits (url TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', visits INTEGER NOT NULL DEFAULT 1, last REAL NOT NULL)")
+        exec("CREATE INDEX IF NOT EXISTS visits_last ON visits(last)")
+    }
+
+    private func exec(_ sql: String) { sqlite3_exec(db, sql, nil, nil, nil) }
+    private let TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+    private func run(_ sql: String, _ bind: [Any], _ row: ((OpaquePointer) -> Void)? = nil) {
+        guard let db = db else { return }
+        var st: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK, let s = st else { return }
+        defer { sqlite3_finalize(s) }
+        for (i, v) in bind.enumerated() {
+            if let t = v as? String { sqlite3_bind_text(s, Int32(i + 1), t, -1, TRANSIENT) }
+            else if let d = v as? Double { sqlite3_bind_double(s, Int32(i + 1), d) }
+            else if let n = v as? Int { sqlite3_bind_int64(s, Int32(i + 1), Int64(n)) }
+        }
+        while sqlite3_step(s) == SQLITE_ROW { row?(s) }
+    }
+
+    private func items(_ sql: String, _ bind: [Any]) -> [Item] {
+        var out: [Item] = []
+        run(sql, bind) { s in
+            out.append(Item(url: String(cString: sqlite3_column_text(s, 0)), title: String(cString: sqlite3_column_text(s, 1)),
+                            visits: Int(sqlite3_column_int64(s, 2)), last: Date(timeIntervalSince1970: sqlite3_column_double(s, 3))))
+        }
+        return out
+    }
+
+    static func recordable(_ u: URL?) -> Bool { guard let s = u?.scheme else { return false }; return s == "http" || s == "https" }
+
+    func visit(_ url: URL, title: String) {
+        guard History.recordable(url) else { return }
+        run("INSERT INTO visits(url,title,visits,last) VALUES(?,?,1,?) ON CONFLICT(url) DO UPDATE SET visits=visits+1, last=excluded.last, title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE title END",
+            [url.absoluteString, title, Date().timeIntervalSince1970])
+    }
+    func setTitle(_ url: URL, _ title: String) {
+        guard History.recordable(url), !title.isEmpty else { return }
+        run("UPDATE visits SET title=? WHERE url=?", [title, url.absoluteString])
+    }
+    func search(_ q: String, limit: Int = 20) -> [Item] {
+        let words = q.lowercased().split(separator: " ").prefix(5)
+        if words.isEmpty { return recent(limit: limit) }
+        let cond = words.map { _ in "(lower(url) LIKE ? OR lower(title) LIKE ?)" }.joined(separator: " AND ")
+        var bind: [Any] = []
+        for w in words { bind.append("%\(w)%"); bind.append("%\(w)%") }
+        bind.append(limit)
+        return items("SELECT url,title,visits,last FROM visits WHERE \(cond) ORDER BY (visits * 1.0) / (1 + (strftime('%s','now') - last) / 86400.0) DESC LIMIT ?", bind)
+    }
+    func recent(limit: Int = 50, before: Double = 1e12) -> [Item] { items("SELECT url,title,visits,last FROM visits WHERE last < ? ORDER BY last DESC LIMIT ?", [before, limit]) }
+    func top(limit: Int = 8) -> [Item] { items("SELECT url,title,visits,last FROM visits WHERE last > ? ORDER BY visits DESC LIMIT ?", [Date().timeIntervalSince1970 - 30 * 86400, limit]) }
+    func delete(_ url: String) { run("DELETE FROM visits WHERE url=?", [url]) }
+    func clear() { exec("DELETE FROM visits"); exec("VACUUM") }
+}
+
+// MARK: - Vault (passwords + authenticator), encrypted with a key kept in the macOS Keychain
+
+final class Vault {
+    static let shared = Vault()
+    private(set) var data = VaultData()
+    private var key: Data?
+    private let file = Store.shared.dir.appendingPathComponent("vault.bin")
+    var error: String?
+
+    private init() { load() }
+
+    private func loadKey() -> Data? {
+        if let k = key { return k }
+        if Store.shared.custom {
+            let f = Store.shared.dir.appendingPathComponent("vault.key")
+            if let d = try? Data(contentsOf: f), d.count == 32 { key = d; return d }
+            let k = VaultCrypto.newKey(); try? k.write(to: f); key = k; return k
+        }
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Tern Vault Key", kSecAttrAccount as String: "vault",
+                                kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var out: CFTypeRef?
+        let st = SecItemCopyMatching(q as CFDictionary, &out)
+        if st == errSecSuccess, let d = out as? Data, d.count == 32 { key = d; return d }
+        if st == errSecItemNotFound {
+            let k = VaultCrypto.newKey()
+            let add: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Tern Vault Key", kSecAttrAccount as String: "vault",
+                                      kSecAttrLabel as String: "Tern Vault Key", kSecValueData as String: k]
+            if SecItemAdd(add as CFDictionary, nil) == errSecSuccess { key = k; return k }
+        }
+        error = "Keychain refused the vault key (status \(st))."
+        return nil
+    }
+
+    private func load() {
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        guard let k = loadKey(), let d = try? Data(contentsOf: file) else { return }
+        do { data = try VaultCrypto.open(d, key: k) } catch { self.error = "Could not open the vault: \(error.localizedDescription)" }
+    }
+
+    func update(_ f: (inout VaultData) -> Void) {
+        f(&data)
+        guard let k = loadKey(), let sealed = try? VaultCrypto.seal(data, key: k) else { return }
+        try? sealed.write(to: file, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        NotificationCenter.default.post(name: .ternVault, object: nil)
+    }
+}
+
+// MARK: - Favicons (memory + disk cache by host)
+
+final class Favicons {
+    static let shared = Favicons()
+    private var mem: [String: NSImage] = [:]
+    private var loading: Set<String> = []
+    private let dir = Store.shared.dir.appendingPathComponent("favicons")
+    private init() { try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+
+    static func key(_ url: URL?) -> String? { url?.host.map { HostMatch.normalize($0) } }
+
+    func icon(for url: URL?) -> NSImage? {
+        guard let k = Favicons.key(url) else { return nil }
+        if let i = mem[k] { return i }
+        let f = dir.appendingPathComponent(k + ".png")
+        if let i = NSImage(contentsOf: f) { mem[k] = i; return i }
+        if let u = url, let s = u.scheme, s.hasPrefix("http") { fetch(URL(string: "\(s)://\(u.host!)/favicon.ico")!, for: k) }
+        return nil
+    }
+
+    func fetch(_ icon: URL, for pageURL: URL?) { if let k = Favicons.key(pageURL) { fetch(icon, for: k, force: true) } }
+
+    private func fetch(_ icon: URL, for k: String, force: Bool = false) {
+        if loading.contains(k) && !force { return }
+        loading.insert(k)
+        URLSession.shared.dataTask(with: icon) { [weak self] d, r, _ in
+            guard let self = self, let d = d, (r as? HTTPURLResponse)?.statusCode ?? 0 < 400, let img = NSImage(data: d), img.isValid else { return }
+            let out = NSImage(size: NSSize(width: 32, height: 32))
+            out.lockFocus()
+            NSGraphicsContext.current?.imageInterpolation = .high
+            img.draw(in: NSRect(x: 0, y: 0, width: 32, height: 32))
+            out.unlockFocus()
+            DispatchQueue.main.async {
+                self.mem[k] = out
+                if let t = out.tiffRepresentation, let rep = NSBitmapImageRep(data: t), let png = rep.representation(using: .png, properties: [:]) {
+                    try? png.write(to: self.dir.appendingPathComponent(k + ".png"))
+                }
+                NotificationCenter.default.post(name: .ternFavicon, object: k)
+            }
+        }.resume()
+    }
+
+    /// A letter tile for sites without an icon.
+    static func placeholder(_ title: String, size: CGFloat = 16) -> NSImage {
+        let img = NSImage(size: NSSize(width: size, height: size))
+        img.lockFocus()
+        let hue = CGFloat(abs(title.hashValue % 360)) / 360
+        NSColor(hue: hue, saturation: 0.45, brightness: 0.75, alpha: 1).setFill()
+        NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: size, height: size), xRadius: size * 0.25, yRadius: size * 0.25).fill()
+        let ch = String(title.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased()
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size * 0.62, weight: .semibold), .foregroundColor: NSColor.white]
+        let s = (ch.isEmpty ? "•" : ch) as NSString
+        let sz = s.size(withAttributes: attrs)
+        s.draw(at: NSPoint(x: (size - sz.width) / 2, y: (size - sz.height) / 2), withAttributes: attrs)
+        img.unlockFocus()
+        return img
+    }
+}
+
+// MARK: - Login shell PATH (so the `claude` CLI resolves like in Terminal)
+
+enum Shell {
+    static var path = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
+    static func loadPath() {
+        DispatchQueue.global().async {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh")
+            p.arguments = ["-ilc", "printf '__P__%s__P__' \"$PATH\""]
+            let out = Pipe(); p.standardOutput = out; p.standardError = Pipe(); p.standardInput = FileHandle.nullDevice
+            do { try p.run() } catch { return }
+            let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 6, execute: killer)
+            let d = out.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit(); killer.cancel()
+            let s = String(decoding: d, as: UTF8.self)
+            if let a = s.range(of: "__P__"), let b = s.range(of: "__P__", range: a.upperBound..<s.endIndex) {
+                let v = String(s[a.upperBound..<b.lowerBound])
+                DispatchQueue.main.async { if !v.isEmpty { path = v } }
+            }
+        }
+    }
+
+    static func claudeBinary() -> String? {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        var cands = path.split(separator: ":").map { "\($0)/claude" }
+        cands += ["\(home)/.local/bin/claude", "\(home)/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
+        return cands.first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+}
+
+// MARK: - Small UI helpers
+
+func sym(_ name: String, _ size: CGFloat = 14, _ weight: NSFont.Weight = .regular) -> NSImage? {
+    let i = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+    return i?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size, weight: weight))
+}
+
+func iconButton(_ symbol: String, _ tip: String, _ target: AnyObject?, _ action: Selector, size: CGFloat = 14) -> NSButton {
+    let b = HoverButton(image: sym(symbol, size) ?? NSImage(), target: target, action: action)
+    b.isBordered = false
+    b.bezelStyle = .regularSquare
+    b.imagePosition = .imageOnly
+    b.toolTip = tip
+    b.contentTintColor = .secondaryLabelColor
+    b.setAccessibilityLabel(tip)
+    return b
+}
+
+func label(_ s: String, size: CGFloat = 13, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> NSTextField {
+    let l = NSTextField(labelWithString: s)
+    l.font = .systemFont(ofSize: size, weight: weight)
+    l.textColor = color
+    l.lineBreakMode = .byTruncatingTail
+    l.cell?.truncatesLastVisibleLine = true
+    return l
+}
+
+/// A borderless button that shows a rounded hover background.
+class HoverButton: NSButton {
+    var hover = false { didSet { needsDisplay = true } }
+    var active = false { didSet { needsDisplay = true } }
+    private var area: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let a = area { removeTrackingArea(a) }
+        area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(area!)
+    }
+    override func mouseEntered(with e: NSEvent) { hover = true }
+    override func mouseExited(with e: NSEvent) { hover = false }
+    override func draw(_ r: NSRect) {
+        if (hover && isEnabled) || active {
+            (active ? NSColor.controlAccentColor.withAlphaComponent(0.18) : NSColor.labelColor.withAlphaComponent(0.08)).setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6).fill()
+        }
+        super.draw(r)
+    }
+}
+
+extension NSView {
+    func fill(_ c: NSColor) { wantsLayer = true; layer?.backgroundColor = c.cgColor }
+}
+
+extension NSImage {
+    var cg: CGImage? { cgImage(forProposedRect: nil, context: nil, hints: nil) }
+    func png() -> Data? { guard let c = cg else { return nil }; return NSBitmapImageRep(cgImage: c).representation(using: .png, properties: [:]) }
+}
+
+func alert(_ title: String, _ info: String = "", buttons: [String] = ["OK"], style: NSAlert.Style = .informational, window: NSWindow? = nil, done: ((Int) -> Void)? = nil) {
+    let a = NSAlert()
+    a.messageText = title; a.informativeText = info; a.alertStyle = style
+    for b in buttons { a.addButton(withTitle: b) }
+    if let w = window { a.beginSheetModal(for: w) { r in done?(r.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue) } }
+    else { let r = a.runModal(); done?(r.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue) }
+}

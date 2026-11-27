@@ -1,0 +1,308 @@
+import AppKit
+import WebKit
+
+/// One tab. Its WKWebView is created only when the tab is first shown and dropped again when the tab sleeps.
+final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
+    private static var counter = 0
+    let id: String
+    weak var owner: BrowserWindowController?
+    let isPrivate: Bool
+    var url: URL?
+    var title: String
+    var pinned: Bool
+    var lastViewed: Date
+    private(set) var webView: WKWebView?
+    private var popupConfig: WKWebViewConfiguration?
+    var playing = false
+    var recording = false
+    var openerID: String?
+    var hasLoginForm = false
+    var hasOTPField = false
+    var loginFrame: WKFrameInfo?
+    var otpFrame: WKFrameInfo?
+    private var pendingUsername: (String, Date)?
+    private var observers: [NSKeyValueObservation] = []
+    private var loadWaiters: [(Bool) -> Void] = []
+    private var autofilledURL: URL?
+
+    var isAsleep: Bool { webView == nil }
+    var isLoading: Bool { webView?.isLoading ?? false }
+    var progress: Double { webView?.estimatedProgress ?? 0 }
+    var favicon: NSImage? { Favicons.shared.icon(for: url) }
+    var host: String { url?.host ?? "" }
+    var displayTitle: String {
+        if !title.isEmpty { return title }
+        if url?.scheme == "tern" && url?.host == "newtab" { return "New Tab" }
+        return url?.host ?? "New Tab"
+    }
+
+    init(owner: BrowserWindowController?, url: URL?, title: String = "", pinned: Bool = false, lastViewed: Date = Date(), isPrivate: Bool, popup: WKWebViewConfiguration? = nil) {
+        Tab.counter += 1
+        id = "t\(Tab.counter)"
+        self.owner = owner; self.url = url; self.title = title; self.pinned = pinned; self.lastViewed = lastViewed
+        self.isPrivate = isPrivate; self.popupConfig = popup
+        super.init()
+        if popup != nil { ensureWebView() }
+    }
+
+    @discardableResult
+    func ensureWebView() -> WKWebView {
+        if let w = webView { return w }
+        let cfg = popupConfig ?? Web.shared.configuration(isPrivate: isPrivate)
+        let w = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: cfg)
+        w.navigationDelegate = self
+        w.uiDelegate = self
+        w.allowsBackForwardNavigationGestures = true
+        w.allowsMagnification = true
+        w.autoresizingMask = [.width, .height]
+        if w.responds(to: NSSelectorFromString("setInspectable:")) { w.setValue(true, forKey: "inspectable") }
+        Web.shared.register(w, self)
+        webView = w
+        observers = [
+            w.observe(\.title) { [weak self] wv, _ in
+                guard let self = self, let t = wv.title, !t.isEmpty else { return }
+                self.title = t
+                if let u = wv.url, !self.isPrivate { History.shared.setTitle(u, t) }
+                self.owner?.tabChanged(self)
+            },
+            w.observe(\.url) { [weak self] wv, _ in
+                guard let self = self, let u = wv.url else { return }
+                self.url = u; self.owner?.tabChanged(self)
+            },
+            w.observe(\.isLoading) { [weak self] wv, _ in
+                guard let self = self else { return }
+                self.owner?.tabChanged(self)
+                if !wv.isLoading { self.flushWaiters(true) }
+            },
+            w.observe(\.estimatedProgress) { [weak self] _, _ in guard let self = self else { return }; self.owner?.tabProgress(self) },
+            w.observe(\.canGoBack) { [weak self] _, _ in guard let self = self else { return }; self.owner?.tabChanged(self) },
+            w.observe(\.canGoForward) { [weak self] _, _ in guard let self = self else { return }; self.owner?.tabChanged(self) },
+        ]
+        if popupConfig == nil, let u = url { w.load(URLRequest(url: u)) }
+        popupConfig = nil
+        return w
+    }
+
+    /// Unload the page to free memory; it reloads from its URL when shown again.
+    func sleep() {
+        guard let w = webView, !recording else { return }
+        observers.forEach { $0.invalidate() }
+        observers = []
+        w.stopLoading()
+        w.navigationDelegate = nil; w.uiDelegate = nil
+        w.removeFromSuperview()
+        webView = nil
+        hasLoginForm = false; hasOTPField = false; playing = false
+        flushWaiters(false)
+    }
+
+    func load(_ u: URL) {
+        url = u
+        if title.isEmpty || webView == nil { title = "" }
+        ensureWebView().load(URLRequest(url: u))
+    }
+
+    /// Calls back when the page has finished loading (or after `timeout`).
+    func whenLoaded(timeout: Double = 20, _ done: @escaping (Bool) -> Void) {
+        let w = ensureWebView()
+        if !w.isLoading { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { done(true) }; return }
+        var fired = false
+        let once: (Bool) -> Void = { ok in if !fired { fired = true; done(ok) } }
+        loadWaiters.append(once)
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { once(false) }
+    }
+
+    private func flushWaiters(_ ok: Bool) {
+        let w = loadWaiters; loadWaiters = []
+        w.forEach { $0(ok) }
+    }
+
+    func js(_ fn: String, _ args: [String: Any] = [:], vendor: Bool = false, done: @escaping (Result<Any?, Error>) -> Void) {
+        Web.shared.call(ensureWebView(), fn, args, needsVendor: vendor, done: done)
+    }
+
+    // MARK: passwords & authenticator
+
+    func handleMessage(_ m: [String: Any], frame: WKFrameInfo) {
+        let originHost = frame.securityOrigin.host
+        switch m["type"] as? String ?? "" {
+        case "credential":
+            guard !isPrivate, Store.shared.settings.savePasswords, let pw = m["password"] as? String, !pw.isEmpty else { return }
+            var user = m["username"] as? String ?? ""
+            if user.isEmpty, let p = pendingUsername, Date().timeIntervalSince(p.1) < 600 { user = p.0 }
+            let d = Vault.shared.data.decide(host: originHost, username: user, password: pw)
+            if d == .new || { if case .update = d { return true }; return false }() {
+                owner?.offerSavePassword(self, host: HostMatch.normalize(originHost), username: user, password: pw, update: d != .new)
+            }
+        case "username":
+            if let u = m["username"] as? String, !u.isEmpty { pendingUsername = (u, Date()) }
+        case "login":
+            let pw = m["password"] as? Bool ?? false, otp = m["otp"] as? Bool ?? false
+            if pw { hasLoginForm = true; loginFrame = frame }
+            if otp { hasOTPField = true; otpFrame = frame }
+            owner?.tabChanged(self)
+            guard Store.shared.settings.autofill, !isPrivate else { return }
+            if pw {
+                let logins = Vault.shared.data.logins(for: originHost)
+                if logins.count == 1, autofilledURL != url { autofilledURL = url; fill(logins[0], frame: frame) }
+            }
+            if otp {
+                let codes = Vault.shared.data.otps.filter { HostMatch.issuer($0.issuer, matches: originHost) }
+                if codes.count == 1 { fillOTP(codes[0], frame: frame) }
+            }
+        case "media":
+            playing = m["playing"] as? Bool ?? false
+            owner?.tabChanged(self)
+        case "icon":
+            if frame.isMainFrame, let h = m["href"] as? String, let u = URL(string: h) { Favicons.shared.fetch(u, for: url) }
+        default: break
+        }
+    }
+
+    func fill(_ l: Login, frame: WKFrameInfo? = nil) {
+        guard let w = webView else { return }
+        let f = frame ?? loginFrame
+        guard HostMatch.matches(page: f?.securityOrigin.host ?? host, saved: l.host) else { return }
+        w.callAsyncJavaScript("return window.__tern && window.__tern.fill(u, p)", arguments: ["u": l.username, "p": l.password], in: f, in: Web.shared.world) { _ in }
+    }
+
+    func fillOTP(_ e: OTPEntry, frame: WKFrameInfo? = nil) {
+        guard let w = webView else { return }
+        w.callAsyncJavaScript("return window.__tern && window.__tern.fillOTP(c)", arguments: ["c": TOTP.code(e)], in: frame ?? otpFrame, in: Web.shared.world) { _ in }
+    }
+
+    // MARK: WKNavigationDelegate
+
+    static let webSchemes: Set<String> = ["http", "https", "about", "data", "blob", "file", "tern", "javascript"]
+
+    func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, preferences: WKWebpagePreferences, decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        if a.shouldPerformDownload { return decisionHandler(.download, preferences) }
+        guard let u = a.request.url else { return decisionHandler(.allow, preferences) }
+        if let s = u.scheme?.lowercased(), !Tab.webSchemes.contains(s) {
+            NSWorkspace.shared.open(u)
+            return decisionHandler(.cancel, preferences)
+        }
+        if a.navigationType == .linkActivated, a.targetFrame?.isMainFrame ?? true,
+           a.modifierFlags.contains(.command) || a.buttonNumber == 2 {
+            owner?.openTab(u, background: !a.modifierFlags.contains(.shift), after: self)
+            return decisionHandler(.cancel, preferences)
+        }
+        decisionHandler(.allow, preferences)
+    }
+
+    func webView(_ w: WKWebView, decidePolicyFor r: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        let disp = (r.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
+        if !r.canShowMIMEType || (r.isForMainFrame && disp.hasPrefix("attachment")) { return decisionHandler(.download) }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome d: WKDownload) { Downloads.shared.track(d) }
+    func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse, didBecome d: WKDownload) { Downloads.shared.track(d) }
+
+    func webView(_ w: WKWebView, didStartProvisionalNavigation n: WKNavigation!) {
+        hasLoginForm = false; hasOTPField = false; loginFrame = nil; otpFrame = nil
+        owner?.tabChanged(self)
+    }
+
+    func webView(_ w: WKWebView, didCommit n: WKNavigation!) {
+        let z = w.url?.host.map { UserDefaults.standard.double(forKey: "zoom." + $0) } ?? 0
+        w.pageZoom = z > 0 ? CGFloat(z) : 1
+        owner?.tabChanged(self)
+    }
+
+    func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
+        if let u = w.url, !isPrivate { History.shared.visit(u, title: w.title ?? "") }
+        flushWaiters(true)
+        owner?.tabChanged(self)
+    }
+
+    func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { flushWaiters(false) }
+
+    func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) {
+        flushWaiters(false)
+        let ns = e as NSError
+        if ns.code == NSURLErrorCancelled || (ns.domain == "WebKitErrorDomain" && (ns.code == 102 || ns.code == 204)) { return }
+        let failing = (ns.userInfo[NSURLErrorFailingURLStringErrorKey] as? String) ?? url?.absoluteString ?? ""
+        let html = Web.text("error.html").replacingOccurrences(of: "{{MESSAGE}}", with: escapeHTML(ns.localizedDescription))
+            .replacingOccurrences(of: "{{URL}}", with: escapeHTML(failing)).replacingOccurrences(of: "{{URLJS}}", with: escapeHTML(MCPDispatcher.jsonString(failing)).replacingOccurrences(of: "'", with: "&#39;"))
+        w.loadHTMLString(html, baseURL: URL(string: "about:blank"))
+        if let u = URL(string: failing) { url = u }
+        title = "Can't open this page"
+        owner?.tabChanged(self)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ w: WKWebView) { w.reload() }
+
+    func webView(_ w: WKWebView, didReceive ch: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let m = ch.protectionSpace.authenticationMethod
+        guard m == NSURLAuthenticationMethodHTTPBasic || m == NSURLAuthenticationMethodHTTPDigest, ch.previousFailureCount < 3, let win = w.window else {
+            return completionHandler(.performDefaultHandling, nil)
+        }
+        let a = NSAlert()
+        a.messageText = "Sign in to \(ch.protectionSpace.host)"
+        a.informativeText = ch.protectionSpace.realm ?? ""
+        let box = NSStackView(frame: NSRect(x: 0, y: 0, width: 260, height: 56)); box.orientation = .vertical; box.spacing = 6
+        let u = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24)); u.placeholderString = "Username"
+        let p = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24)); p.placeholderString = "Password"
+        box.addArrangedSubview(u); box.addArrangedSubview(p)
+        a.accessoryView = box
+        a.addButton(withTitle: "Sign In"); a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = u
+        a.beginSheetModal(for: win) { r in
+            if r == .alertFirstButtonReturn { completionHandler(.useCredential, URLCredential(user: u.stringValue, password: p.stringValue, persistence: .forSession)) }
+            else { completionHandler(.cancelAuthenticationChallenge, nil) }
+        }
+    }
+
+    // MARK: WKUIDelegate
+
+    func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for a: WKNavigationAction, windowFeatures f: WKWindowFeatures) -> WKWebView? {
+        let isPopup = f.width != nil || f.height != nil
+        if isPopup, let app = NSApp.delegate as? AppDelegate {
+            let size = NSSize(width: CGFloat(f.width?.doubleValue ?? 520), height: CGFloat(f.height?.doubleValue ?? 640))
+            return app.openPopup(config: c, size: size, isPrivate: isPrivate)
+        }
+        guard let tab = owner?.addTab(url: a.request.url, popup: c, background: false, after: self) else { return nil }
+        return tab.webView
+    }
+
+    func webViewDidClose(_ w: WKWebView) { owner?.close(self) }
+
+    func webView(_ w: WKWebView, runJavaScriptAlertPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        guard let win = w.window else { return completionHandler() }
+        let a = NSAlert(); a.messageText = f.securityOrigin.host; a.informativeText = m
+        a.beginSheetModal(for: win) { _ in completionHandler() }
+    }
+
+    func webView(_ w: WKWebView, runJavaScriptConfirmPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        guard let win = w.window else { return completionHandler(false) }
+        let a = NSAlert(); a.messageText = f.securityOrigin.host; a.informativeText = m
+        a.addButton(withTitle: "OK"); a.addButton(withTitle: "Cancel")
+        a.beginSheetModal(for: win) { r in completionHandler(r == .alertFirstButtonReturn) }
+    }
+
+    func webView(_ w: WKWebView, runJavaScriptTextInputPanelWithPrompt p: String, defaultText: String?, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        guard let win = w.window else { return completionHandler(nil) }
+        let a = NSAlert(); a.messageText = f.securityOrigin.host; a.informativeText = p
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24)); field.stringValue = defaultText ?? ""
+        a.accessoryView = field
+        a.addButton(withTitle: "OK"); a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = field
+        a.beginSheetModal(for: win) { r in completionHandler(r == .alertFirstButtonReturn ? field.stringValue : nil) }
+    }
+
+    func webView(_ w: WKWebView, runOpenPanelWith p: WKOpenPanelParameters, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = p.allowsMultipleSelection
+        panel.canChooseDirectories = p.allowsDirectories
+        panel.canChooseFiles = true
+        guard let win = w.window else { return completionHandler(panel.runModal() == .OK ? panel.urls : nil) }
+        panel.beginSheetModal(for: win) { r in completionHandler(r == .OK ? panel.urls : nil) }
+    }
+
+    func saved() -> SavedTab { SavedTab(url: url?.absoluteString ?? "tern://newtab", title: title, pinned: pinned, lastViewed: lastViewed) }
+}
+
+func escapeHTML(_ s: String) -> String {
+    s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+}

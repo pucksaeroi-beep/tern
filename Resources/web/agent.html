@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agent</title>
+<link rel="stylesheet" href="style.css">
+<script src="tern://vendor/marked.js"></script>
+<script src="tern://vendor/purify.js"></script>
+<style>
+  html, body { height: 100%; background: transparent; }
+  body { display: flex; flex-direction: column; font-size: 13.5px; }
+  header { padding: 12px 12px 8px 14px; display: flex; align-items: center; gap: 6px; }
+  header b { font-size: 14px; flex: 1; display: flex; align-items: center; gap: 7px; }
+  header b i { font-style: normal; background: linear-gradient(135deg, #2ad1c0, #1688c9); -webkit-background-clip: text; color: transparent; font-size: 16px; }
+  .ib { border: 0; background: none; width: 28px; height: 26px; border-radius: 7px; cursor: pointer; color: var(--muted); display: grid; place-items: center; }
+  .ib:hover { background: var(--hover); color: var(--text); }
+  .ctx { margin: 0 12px 6px; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 10px; background: var(--card); box-shadow: var(--shadow); font-size: 12px; }
+  .ctx .tt { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .ctx .tt small { color: var(--muted); }
+  .pill { border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; font-size: 11.5px; cursor: pointer; background: none; color: var(--muted); white-space: nowrap; }
+  .pill.on { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+  #log { flex: 1; overflow-y: auto; padding: 8px 12px 12px; display: flex; flex-direction: column; gap: 12px; }
+  .u { align-self: flex-end; max-width: 86%; background: var(--accent); color: #fff; padding: 8px 12px; border-radius: 14px 14px 4px 14px; white-space: pre-wrap; word-break: break-word; }
+  .a { align-self: stretch; line-height: 1.55; word-break: break-word; position: relative; }
+  .a p { margin: 0 0 8px; } .a p:last-child { margin-bottom: 0; }
+  .a ul, .a ol { margin: 4px 0 8px; padding-left: 20px; }
+  .a li { margin: 2px 0; }
+  .a h1, .a h2, .a h3 { font-size: 14px; margin: 12px 0 4px; }
+  .a pre { background: var(--code); border-radius: 8px; padding: 8px 10px; overflow-x: auto; }
+  .a pre code { background: none; padding: 0; }
+  .a table { border-collapse: collapse; margin: 6px 0; font-size: 12.5px; display: block; overflow-x: auto; }
+  .a th, .a td { border: 1px solid var(--line); padding: 4px 7px; text-align: left; }
+  .a blockquote { margin: 6px 0; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
+  .tools { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 6px; }
+  .tool { font-size: 11px; color: var(--muted); background: var(--code); border-radius: 6px; padding: 2px 7px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta { font-size: 11px; color: var(--faint); margin-top: 6px; display: flex; gap: 10px; align-items: center; }
+  .meta button { border: 0; background: none; color: var(--faint); cursor: pointer; padding: 0; font-size: 11px; }
+  .meta button:hover { color: var(--text); }
+  .err { color: #e5484d; background: rgba(229,72,77,.1); padding: 8px 10px; border-radius: 10px; font-size: 12.5px; }
+  .typing::after { content: '▍'; animation: blink 1s steps(2) infinite; color: var(--accent); }
+  @keyframes blink { 50% { opacity: 0; } }
+  .hello { margin: auto 4px; text-align: center; color: var(--muted); }
+  .hello h3 { color: var(--text); margin: 0 0 4px; font-size: 15px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 14px; }
+  .chip { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 5px 11px; cursor: pointer; font-size: 12.5px; }
+  .chip:hover { border-color: var(--accent); color: var(--accent); }
+  footer { padding: 8px 12px 12px; }
+  .box { background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 8px 8px 6px 12px; }
+  .box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  textarea { width: 100%; border: 0; outline: none; resize: none; background: none; font: inherit; color: var(--text); max-height: 160px; min-height: 22px; }
+  .row { display: flex; align-items: center; gap: 6px; }
+  select { font: inherit; font-size: 11.5px; color: var(--muted); background: none; border: 0; outline: none; cursor: pointer; }
+  .grow { flex: 1; }
+  .send { width: 30px; height: 30px; border-radius: 50%; border: 0; background: var(--accent); color: #fff; cursor: pointer; display: grid; place-items: center; }
+  .send:disabled { opacity: .35; cursor: default; }
+  .send.stop { background: var(--text); color: var(--bg); }
+  .hint { font-size: 11px; color: var(--faint); }
+</style>
+</head>
+<body>
+<header>
+  <b><i>✦</i> Agent</b>
+  <button class="ib" id="new" title="New chat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button class="ib" id="close" title="Close (⇧⌘A)"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+</header>
+<div class="ctx" id="ctx"><span class="tt" id="ctxt">—</span><button class="pill on" id="attach" title="Send the page text with your next message">Page attached</button></div>
+<div id="log">
+  <div class="hello" id="hello">
+    <h3>Chat with this page</h3>
+    <div>Ask about what you're reading, or ask me to do something on the page.</div>
+    <div class="chips" id="chips"></div>
+  </div>
+</div>
+<footer>
+  <div class="box">
+    <textarea id="in" rows="1" placeholder="Ask about this page…"></textarea>
+    <div class="row">
+      <select id="model" title="Model">
+        <option value="">Default model</option><option value="sonnet">Sonnet</option><option value="opus">Opus</option><option value="haiku">Haiku</option>
+      </select>
+      <span class="hint" id="hint"></span>
+      <span class="grow"></span>
+      <button class="send" id="send" title="Send (Enter)" disabled><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+    </div>
+  </div>
+</footer>
+<script>
+const post = (m) => webkit.messageHandlers.agent.postMessage(m);
+const $ = (id) => document.getElementById(id);
+const log = $('log'), input = $('in'), send = $('send');
+let busy = false, cur = null, curText = '', attach = true, tokens = 0;
+const CHIPS = ['Summarize this page', 'Key points as a list', 'แปลหน้านี้เป็นภาษาไทย', 'Explain it simply', 'What can I do on this page?'];
+CHIPS.forEach((c) => { const b = document.createElement('button'); b.className = 'chip'; b.textContent = c; b.onclick = () => { input.value = c; submit(); }; $('chips').appendChild(b); });
+
+marked.setOptions({ gfm: true, breaks: false });
+const md = (s) => DOMPurify.sanitize(marked.parse(s || ''), { ADD_ATTR: ['target'] });
+const scroll = () => { log.scrollTop = log.scrollHeight; };
+function hideHello() { const h = $('hello'); if (h) h.remove(); }
+function bubble(text) { hideHello(); const d = document.createElement('div'); d.className = 'u'; d.textContent = text; log.appendChild(d); scroll(); }
+function startAnswer() {
+  hideHello();
+  cur = document.createElement('div'); cur.className = 'a';
+  cur.innerHTML = '<div class="tools"></div><div class="body typing"></div>';
+  log.appendChild(cur); curText = ''; scroll();
+}
+function setBusy(b) {
+  busy = b;
+  send.classList.toggle('stop', b);
+  send.innerHTML = b ? '<svg width="12" height="12" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg>'
+    : '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
+  send.title = b ? 'Stop' : 'Send (Enter)';
+  send.disabled = !b && !input.value.trim();
+}
+function submit() {
+  if (busy) { post({ type: 'stop' }); return; }
+  const t = input.value.trim(); if (!t) return;
+  bubble(t); input.value = ''; grow();
+  post({ type: 'send', text: t });
+  setBusy(true);
+}
+function grow() { input.style.height = 'auto'; input.style.height = Math.min(160, input.scrollHeight) + 'px'; send.disabled = !busy && !input.value.trim(); }
+input.addEventListener('input', grow);
+input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
+send.onclick = submit;
+$('new').onclick = () => { post({ type: 'new' }); log.innerHTML = ''; tokens = 0; $('hint').textContent = ''; location.reload(); };
+$('close').onclick = () => post({ type: 'close' });
+$('attach').onclick = () => { attach = !attach; $('attach').classList.toggle('on', attach); $('attach').textContent = attach ? 'Page attached' : 'Page not sent'; post({ type: 'attach', on: attach }); };
+$('model').onchange = (e) => post({ type: 'model', value: e.target.value });
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[href]');
+  if (a && !a.href.startsWith('tern:')) { e.preventDefault(); post({ type: 'open', url: a.href }); }
+});
+
+window.agent = {
+  event(e) {
+    switch (e.type) {
+      case 'status':
+        $('model').value = e.model || '';
+        if (!e.claude) { hideHello(); const d = document.createElement('div'); d.className = 'err'; d.innerHTML = 'Claude Code is not installed. Install it from <a href="https://claude.com/claude-code">claude.com/claude-code</a>, then run <code>claude</code> once in Terminal to sign in.'; log.appendChild(d); }
+        break;
+      case 'context': {
+        const host = e.host ? ` <small>· ${e.host}</small>` : '';
+        $('ctxt').innerHTML = DOMPurify.sanitize(`${(e.title || 'New Tab').replace(/</g, '&lt;')}${host}`);
+        $('ctx').title = e.url;
+        attach = e.attach; $('attach').classList.toggle('on', attach); $('attach').textContent = attach ? 'Page attached' : 'Page not sent';
+        break;
+      }
+      case 'focus': input.focus(); break;
+      case 'user': bubble(e.text); setBusy(true); break;
+      case 'reading': $('hint').textContent = 'Reading the page…'; break;
+      case 'start': $('hint').textContent = ''; startAnswer(); setBusy(true); break;
+      case 'delta':
+        if (!cur) startAnswer();
+        curText += e.text;
+        cur.querySelector('.body').innerHTML = md(curText);
+        scroll();
+        break;
+      case 'tool': {
+        if (!cur) startAnswer();
+        const t = document.createElement('span'); t.className = 'tool';
+        t.textContent = '⚙︎ ' + e.name + (e.input ? ' · ' + e.input : '');
+        cur.querySelector('.tools').appendChild(t); scroll();
+        break;
+      }
+      case 'done': {
+        setBusy(false);
+        if (cur) {
+          cur.querySelector('.body').classList.remove('typing');
+          const text = curText;
+          const m = document.createElement('div'); m.className = 'meta';
+          const cp = document.createElement('button'); cp.textContent = 'Copy'; cp.onclick = () => { post({ type: 'copy', text }); cp.textContent = 'Copied'; };
+          m.appendChild(cp);
+          if (e.tokens) { const s = document.createElement('span'); s.textContent = (e.tokens / 1000).toFixed(1) + 'k tokens'; m.appendChild(s); }
+          if (e.stopped) { const s = document.createElement('span'); s.textContent = 'stopped'; m.appendChild(s); }
+          cur.appendChild(m);
+        }
+        cur = null; scroll();
+        break;
+      }
+      case 'error': {
+        setBusy(false);
+        if (cur) cur.querySelector('.body').classList.remove('typing');
+        const d = document.createElement('div'); d.className = 'err'; d.textContent = e.message; log.appendChild(d); cur = null; scroll();
+        $('hint').textContent = '';
+        break;
+      }
+    }
+  },
+};
+post({ type: 'ready' });
+</script>
+</body>
+</html>

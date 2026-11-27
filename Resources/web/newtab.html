@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New Tab</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { min-height: 100vh; display: flex; flex-direction: column; align-items: center; }
+  main { width: min(760px, 92vw); margin-top: 16vh; }
+  .brand { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 26px; }
+  .brand svg { width: 44px; height: 44px; border-radius: 11px; box-shadow: var(--shadow); }
+  .brand b { font-size: 28px; font-weight: 650; letter-spacing: -.02em; }
+  form { position: relative; }
+  form svg { position: absolute; left: 18px; top: 50%; transform: translateY(-50%); width: 17px; height: 17px; color: var(--muted); }
+  #q { width: 100%; height: 52px; border-radius: 26px; border: 1px solid var(--line); background: var(--card); padding: 0 22px 0 48px; font-size: 16px; outline: none; box-shadow: var(--shadow); }
+  #q:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft), var(--shadow); }
+  h2 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 38px 6px 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+  .tile { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 6px 10px; border-radius: 14px; color: var(--text); text-decoration: none !important; }
+  .tile:hover { background: var(--hover); }
+  .ico { width: 44px; height: 44px; border-radius: 12px; background: var(--card); box-shadow: var(--shadow); display: grid; place-items: center; overflow: hidden; }
+  .ico img { width: 24px; height: 24px; }
+  .ico span { font-weight: 650; font-size: 18px; color: #fff; width: 100%; height: 100%; display: grid; place-items: center; }
+  .tile small { font-size: 12px; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .empty { color: var(--faint); font-size: 13px; margin: 0 6px; }
+  footer { margin: auto 0 18px; color: var(--faint); font-size: 12px; padding-top: 40px; }
+  footer a { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand">
+    <svg viewBox="0 0 1024 1024" aria-hidden="true"><use href="#logo"/></svg>
+    <b>Tern</b>
+  </div>
+  <form id="f" autocomplete="off">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" placeholder="Search Google or type a URL" autofocus>
+  </form>
+  <h2 id="fh">Favorites</h2>
+  <div class="grid" id="favs"></div>
+  <h2 id="th">Most visited</h2>
+  <div class="grid" id="top"></div>
+</main>
+<footer><a href="tern://guide">Guide</a> · <a href="tern://history">History</a> · <span id="ver"></span></footer>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <linearGradient id="nb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2ad1c0"/><stop offset=".55" stop-color="#1688c9"/><stop offset="1" stop-color="#173a8f"/></linearGradient>
+    <symbol id="logo" viewBox="0 0 1024 1024">
+      <rect width="1024" height="1024" fill="url(#nb)"/>
+      <path d="M170 560c120-20 210-70 290-150 40 70 70 140 80 220-70-40-150-60-240-60-50 0-90-4-130-10z" fill="#fff" opacity=".92"/>
+      <path d="M440 420c90-110 210-190 400-220-90 70-160 160-200 270-30 80-90 140-170 170 20-70 10-150-30-220z" fill="#fff"/>
+      <path d="M560 640c60 40 110 100 140 180-70-40-140-60-220-60z" fill="#fff" opacity=".8"/>
+    </symbol>
+  </defs>
+</svg>
+<script>
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function tile(it) {
+  let host = ''; try { host = new URL(it.url).host; } catch (e) {}
+  const letter = (it.title || host || '?').trim()[0]?.toUpperCase() || '?';
+  const hue = [...(host || it.title)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7);
+  const a = document.createElement('a');
+  a.className = 'tile'; a.href = it.url; a.title = it.title + '\n' + it.url;
+  a.innerHTML = `<div class="ico"><span style="background:hsl(${hue} 45% 52%)">${esc(letter)}</span></div><small>${esc(it.title || host)}</small>`;
+  if (host && /^https?:/.test(it.url)) {
+    const img = new Image();
+    img.onload = () => { if (img.naturalWidth > 1) { const ico = a.querySelector('.ico'); ico.innerHTML = ''; ico.appendChild(img); } };
+    img.src = new URL('/favicon.ico', it.url).href;
+  }
+  return a;
+}
+fetch('/api/newtab').then((r) => r.json()).then((d) => {
+  const q = document.getElementById('q');
+  q.placeholder = `Search ${d.engine} or type a URL`;
+  document.getElementById('f').onsubmit = (e) => {
+    e.preventDefault();
+    const v = q.value.trim(); if (!v) return;
+    const looksUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(v) || (/^[^\s]+\.[a-z]{2,}(\/|:|$)/i.test(v) && !/\s/.test(v)) || /^localhost(:\d+)?/.test(v);
+    location.href = looksUrl ? (/^[a-z][a-z0-9+.-]*:\/\//i.test(v) ? v : 'https://' + v) : d.template.replace('%s', encodeURIComponent(v));
+  };
+  const favs = document.getElementById('favs'), top = document.getElementById('top');
+  if (d.favorites.length) d.favorites.forEach((f) => favs.appendChild(tile(f))); else favs.outerHTML = '<p class="empty">Press ⌘D on any page to add it here and to the favorites bar.</p>';
+  const favUrls = new Set(d.favorites.map((f) => f.url));
+  const t = d.top.filter((x) => !favUrls.has(x.url));
+  if (t.length) t.forEach((f) => top.appendChild(tile(f))); else { document.getElementById('th').remove(); top.remove(); }
+});
+fetch('/api/info').then((r) => r.json()).then((d) => { document.getElementById('ver').textContent = 'Tern ' + d.version; });
+</script>
+</body>
+</html>

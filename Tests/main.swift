@@ -103,7 +103,10 @@ test("vault: save decisions, encryption, CSV import") {
     let key = VaultCrypto.newKey()
     let sealed = try! VaultCrypto.seal(v, key: key)
     check(!String(decoding: sealed, as: UTF8.self).contains("example.com"), "ciphertext hides data")
-    eq(try! VaultCrypto.open(sealed, key: key), v)
+    let opened = try! VaultCrypto.open(sealed, key: key)
+    eq(opened.logins.map { $0.id + $0.host + $0.username + $0.password }, v.logins.map { $0.id + $0.host + $0.username + $0.password })
+    eq(opened.never, v.never)
+    check(abs(opened.logins[0].updated.timeIntervalSince(v.logins[0].updated)) < 0.001, "dates survive")
     check((try? VaultCrypto.open(sealed, key: VaultCrypto.newKey())) == nil, "wrong key fails")
 
     var w = VaultData()

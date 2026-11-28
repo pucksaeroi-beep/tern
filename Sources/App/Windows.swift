@@ -125,6 +125,8 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             row("Put background tabs to sleep after:", [sleep]),
             row("", [note("A sleeping tab frees its memory and reloads when you open it — this keeps Tern light even with many tabs.")]),
             row("Tab bar:", [check("Collapse the vertical tabs to icons", s.sidebarCollapsed, self, #selector(setCollapsed(_:)))]),
+            row("", [check("Open collapsed tabs when the pointer is on them", s.sidebarHoverExpand, self, #selector(setHoverExpand(_:)))]),
+            row("", [note("Like Edge: the tab strip slides open over the page while you point at it. Turn off to open it only with the button (⌥⌘S); pointing at a tab then shows its name.")]),
             row("", [check("Show the favorites bar", s.showFavoritesBar, self, #selector(setFavBar(_:)))]),
         ])
     }
@@ -248,6 +250,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     @objc func setClose(_ p: NSPopUpButton) { s.autoCloseHours = Double(val(p)) ?? 8 }
     @objc func setSleep(_ p: NSPopUpButton) { s.sleepMinutes = Double(val(p)) ?? 30 }
     @objc func setCollapsed(_ b: NSButton) { s.sidebarCollapsed = b.state == .on }
+    @objc func setHoverExpand(_ b: NSButton) { s.sidebarHoverExpand = b.state == .on }
     @objc func setFavBar(_ b: NSButton) { s.showFavoritesBar = b.state == .on }
     @objc func setSave(_ b: NSButton) { s.savePasswords = b.state == .on }
     @objc func setAutofill(_ b: NSButton) { s.autofill = b.state == .on }

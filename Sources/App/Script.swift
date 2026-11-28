@@ -68,6 +68,7 @@ final class ScriptRunner {
         case "find": w?.showFind(); if let q = s["text"] as? String { w?.findBar?.field.stringValue = q; w?.findBar?.search() }
         case "codes": w?.showCodes(nil)
         case "collapse": w?.toggleCollapse()
+        case "expandpeek": w?.setPeeking(true)
         case "peek":
             if let sb = w?.sidebar, let c = sb.table.view(atColumn: 0, row: s["row"] as? Int ?? 0, makeIfNecessary: false) as? TabCell { c.mouseEntered(with: NSEvent()) }
         case "private": app.newWindow(isPrivate: true)
@@ -105,7 +106,15 @@ enum Shooter {
         func walk(_ v: NSView) { for s in v.subviews where !s.isHidden { if let w = s as? WKWebView { webs.append(w) } else { walk(s) } } }
         walk(frameView)
         func step(_ k: Int) {
-            if k >= webs.count { return done(ctx.makeImage()) }
+            if k >= webs.count {
+                // A hover-expanded tab strip floats above the page: draw it again on top of the page snapshots.
+                if let root = win.contentView as? RootView, let sb = root.browser?.sidebar, sb.peeking, let r2 = sb.bitmapImageRepForCachingDisplay(in: sb.bounds) {
+                    sb.cacheDisplay(in: sb.bounds, to: r2)
+                    let f = sb.convert(sb.bounds, to: nil)
+                    if let im = r2.cgImage { ctx.draw(im, in: CGRect(x: f.minX * scale, y: f.minY * scale, width: f.width * scale, height: f.height * scale)) }
+                }
+                return done(ctx.makeImage())
+            }
             let wv = webs[k]
             Snap.visible(wv) { img in
                 if let img = img {

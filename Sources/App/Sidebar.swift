@@ -12,8 +12,16 @@ final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
     let collapseBtn: NSButton
     let expandBtn = iconButton("sidebar.left", "Expand tabs (⌥⌘S)", nil, #selector(BrowserWindowController.toggleCollapse), size: 14)
     let newBtn: NSButton
-    var collapsed = false { didSet { TabPeek.shared.hide(); table.reloadData(); needsLayout = true } }
+    var collapsed = false { didSet { if !collapsed { peeking = false }; TabPeek.shared.hide(); table.reloadData(); needsLayout = true } }
+    /// The collapsed strip is open over the page because the pointer is on it.
+    var peeking = false { didSet { if peeking != oldValue { TabPeek.shared.hide(); updateOverlay(); table.reloadData(); needsLayout = true } } }
+    /// Icons only: collapsed and not hover-expanded.
+    var compact: Bool { collapsed && !peeking }
     var headerHeight: CGFloat = 40
+    private let overlay = NSVisualEffectView()
+    private var hoverArea: NSTrackingArea?
+    private var hoverWork: DispatchWorkItem?
+    private var menuOpen = false
 
     init(browser: BrowserWindowController) {
         self.browser = browser
@@ -21,6 +29,14 @@ final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
         newBtn = iconButton("plus", "New tab (⌘T)", nil, #selector(BrowserWindowController.newTab), size: 14)
         super.init(frame: .zero)
         // The window's chrome (RootView) paints the sidebar background, so the sidebar, toolbar and favorites bar read as one surface.
+        // Only a hover-expanded strip, which floats over the page, gets its own background and shadow.
+        wantsLayer = true
+        overlay.material = .sidebar
+        overlay.blendingMode = .behindWindow   // the same material as the window chrome, so the open strip matches the rail
+        overlay.state = .active
+        overlay.isHidden = true
+        overlay.autoresizingMask = [.width, .height]
+        addSubview(overlay)
         let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("tab"))
         col.resizingMask = .autoresizingMask
         table.addTableColumn(col)
@@ -67,8 +83,10 @@ final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
     override func layout() {
         super.layout()
         let w = bounds.width, h = bounds.height
+        overlay.frame = bounds
+        collapseBtn.toolTip = peeking ? "Keep tabs open (⌥⌘S)" : "Collapse tabs (⌥⌘S)"
         header.frame = NSRect(x: 0, y: h - headerHeight, width: w, height: headerHeight)
-        if collapsed {
+        if compact {
             collapseBtn.isHidden = true
             newBtn.isHidden = true
         } else {
@@ -76,15 +94,79 @@ final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
             collapseBtn.frame = NSRect(x: w - 64, y: (headerHeight - 26) / 2 - 1, width: 28, height: 26)
             newBtn.frame = NSRect(x: w - 34, y: (headerHeight - 26) / 2 - 1, width: 28, height: 26)
         }
-        footer.frame = collapsed ? NSRect(x: (w - 34) / 2, y: 8, width: 34, height: 30) : NSRect(x: 8, y: 8, width: w - 16, height: 32)
-        expandBtn.isHidden = !collapsed
+        footer.frame = compact ? NSRect(x: (w - 34) / 2, y: 8, width: 34, height: 30) : NSRect(x: 8, y: 8, width: w - 16, height: 32)
+        expandBtn.isHidden = !compact
         expandBtn.frame = NSRect(x: (w - 34) / 2, y: 40, width: 34, height: 30)
-        footer.title = collapsed ? "" : "  New tab"
-        footer.imagePosition = collapsed ? .imageOnly : .imageLeading
-        let bottom: CGFloat = collapsed ? 76 : 46
+        footer.title = compact ? "" : "  New tab"
+        footer.imagePosition = compact ? .imageOnly : .imageLeading
+        let bottom: CGFloat = compact ? 76 : 46
         scroll.frame = NSRect(x: 0, y: bottom, width: w, height: h - headerHeight - bottom - 4)
         table.frame.size.width = scroll.contentSize.width
         table.tableColumns.first?.width = scroll.contentSize.width
+    }
+
+    /// Scripted runs paint a solid chrome; match it when the strip floats over the page.
+    var solid = false
+    override func draw(_ r: NSRect) {
+        guard solid, peeking else { return }
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        (dark ? NSColor(white: 0.155, alpha: 1) : NSColor(white: 0.925, alpha: 1)).setFill(); bounds.fill()
+        (dark ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.12)).setFill()
+        NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
+    }
+
+    private func updateOverlay() {
+        overlay.isHidden = !peeking || solid
+        needsDisplay = true
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = peeking ? 0.22 : 0
+        layer?.shadowRadius = 12
+        layer?.shadowOffset = NSSize(width: 2, height: 0)
+        layer?.masksToBounds = false
+    }
+
+    // MARK: hover to expand (Edge's auto-collapse): the strip opens over the page while the pointer is on it
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let a = hoverArea { removeTrackingArea(a) }
+        hoverArea = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(hoverArea!)
+    }
+
+    private var pointerInside: Bool {
+        guard let w = window else { return false }
+        return bounds.contains(convert(w.mouseLocationOutsideOfEventStream, from: nil))
+    }
+
+    override func mouseEntered(with e: NSEvent) {
+        hoverWork?.cancel()
+        guard collapsed, !peeking, Store.shared.settings.sidebarHoverExpand else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.collapsed, self.pointerInside, NSEvent.pressedMouseButtons == 0 else { return }
+            self.browser?.setPeeking(true)
+        }
+        hoverWork = work
+        // A short pause, so passing over the strip on the way to the page doesn't open it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
+    }
+
+    override func mouseExited(with e: NSEvent) {
+        hoverWork?.cancel()
+        guard peeking else { return }
+        let work = DispatchWorkItem { [weak self] in self?.closePeekIfOutside() }
+        hoverWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+
+    func closePeekIfOutside() {
+        guard peeking, !menuOpen, !pointerInside else { return }
+        // Still dragging a tab or the window: check again when the button is released.
+        if NSEvent.pressedMouseButtons != 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.closePeekIfOutside() }
+            return
+        }
+        browser?.setPeeking(false)
     }
 
     func reload() {
@@ -93,7 +175,7 @@ final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     func reloadTab(_ i: Int) {
         guard i >= 0, i < table.numberOfRows else { return reload() }
-        if let cell = table.view(atColumn: 0, row: i, makeIfNecessary: false) as? TabCell, let b = browser { cell.configure(b.tabs[i], selected: i == b.selectedIndex, collapsed: collapsed) }
+        if let cell = table.view(atColumn: 0, row: i, makeIfNecessary: false) as? TabCell, let b = browser { cell.configure(b.tabs[i], selected: i == b.selectedIndex, collapsed: compact) }
         else { table.reloadData(forRowIndexes: IndexSet(integer: i), columnIndexes: IndexSet(integer: 0)) }
     }
 
@@ -111,7 +193,7 @@ final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
         guard let b = browser, row < b.tabs.count else { return nil }
         let cell = (t.makeView(withIdentifier: TabCell.ident, owner: self) as? TabCell) ?? TabCell()
         cell.sidebar = self
-        cell.configure(b.tabs[row], selected: row == b.selectedIndex, collapsed: collapsed)
+        cell.configure(b.tabs[row], selected: row == b.selectedIndex, collapsed: compact)
         return cell
     }
 
@@ -134,6 +216,11 @@ final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
 }
 
 extension TabSidebar: NSMenuDelegate {
+    func menuWillOpen(_ menu: NSMenu) { menuOpen = true }
+    func menuDidClose(_ menu: NSMenu) {
+        menuOpen = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.closePeekIfOutside() }
+    }
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let r = table.clickedRow
@@ -263,7 +350,7 @@ final class TabCell: NSTableCellView {
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateLook() }
     override func mouseEntered(with e: NSEvent) {
         hover = true; updateLook(); needsLayout = true
-        if collapsed, let t = tab { TabPeek.shared.show(for: t, at: self) }
+        if collapsed, !Store.shared.settings.sidebarHoverExpand, let t = tab { TabPeek.shared.show(for: t, at: self) }
     }
     override func mouseExited(with e: NSEvent) { hover = false; updateLook(); needsLayout = true; TabPeek.shared.hide(from: self) }
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window == nil { TabPeek.shared.hide(from: self) } }

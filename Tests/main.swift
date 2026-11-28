@@ -71,6 +71,17 @@ test("title-bar buttons: click vs drag, collapsed tab peek text") {
     eq(TabPeekText.site(nil, asleep: false), "New tab")
 }
 
+test("chrome layout: thin margins, hover-expanded tabs float over the page") {
+    eq(ChromeLayout.reserved(collapsed: true, width: 240), ChromeLayout.railWidth)
+    eq(ChromeLayout.reserved(collapsed: false, width: 240), 240)
+    eq(ChromeLayout.shown(collapsed: true, peeking: true, width: 240), 240)
+    eq(ChromeLayout.shown(collapsed: true, peeking: false, width: 240), ChromeLayout.railWidth)
+    check(ChromeLayout.cardMargin <= 4, "page card margin stays thin")
+    check(Settings().sidebarHoverExpand, "hover to expand is on by default")
+    let old = try! JSONDecoder().decode(Settings.self, from: Data(#"{"sidebarCollapsed":true}"#.utf8))
+    check(old.sidebarCollapsed && old.sidebarHoverExpand, "older settings files get hover-expand on")
+}
+
 test("quick authenticator: code grouping and order") {
     eq(OTPQuick.pretty("257819"), "257 819")
     eq(OTPQuick.pretty("12345678"), "1234 5678")

@@ -39,10 +39,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         toolbar = Toolbar(browser: self)
         favbar = FavoritesBar(browser: self)
         root.browser = self
-        root.addSubview(sidebar)
         root.addSubview(contentHost)
         root.addSubview(toolbar)
         root.addSubview(favbar)
+        // The tab strip sits above the page and toolbar, so a hover-expanded strip can float over them.
+        root.addSubview(sidebar)
         root.addSubview(divider)
         divider.browser = self
         contentHost.wantsLayer = true
@@ -61,16 +62,28 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(downloadsChanged), name: .ternDownloads, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(favoritesChanged), name: .ternFavorites, object: nil)
         toolbar.downloads.isHidden = Downloads.shared.items.isEmpty
-        if app.scripted { root.solidBackground = true }
+        if app.scripted { root.solidBackground = true; sidebar.solid = true }
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    static let cardMargin: CGFloat = 8
-    static let cardRadius: CGFloat = 10
+    static let cardMargin: CGFloat = ChromeLayout.cardMargin
+    static let cardRadius: CGFloat = 8
 
     var sidebarWidth: CGFloat {
         if isPopup { return 0 }
-        return sidebar.collapsed ? 52 : CGFloat(Store.shared.settings.sidebarWidth)
+        return ChromeLayout.reserved(collapsed: sidebar.collapsed, width: Store.shared.settings.sidebarWidth)
+    }
+
+    /// Open or close the collapsed tab strip over the page (hover to expand, like Edge).
+    func setPeeking(_ on: Bool) {
+        guard sidebar.peeking != on, !isPopup else { return }
+        sidebar.peeking = on
+        let w = ChromeLayout.shown(collapsed: sidebar.collapsed, peeking: on, width: Store.shared.settings.sidebarWidth)
+        NSAnimationContext.runAnimationGroup { c in
+            c.duration = 0.14
+            c.allowsImplicitAnimation = true
+            sidebar.animator().frame.size.width = w
+        }
     }
 
     func layoutAll() {
@@ -80,14 +93,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let aw: CGFloat = agent.map { $0.isHidden ? 0 : $0.width } ?? 0
         sidebar.isHidden = isPopup
         sidebar.headerHeight = 40
-        sidebar.frame = NSRect(x: 0, y: 0, width: sw, height: b.height)
+        sidebar.frame = NSRect(x: 0, y: 0, width: ChromeLayout.shown(collapsed: sidebar.collapsed, peeking: sidebar.peeking, width: Store.shared.settings.sidebarWidth), height: b.height)
         divider.frame = NSRect(x: sw - 3, y: 0, width: 6, height: b.height)
         divider.isHidden = isPopup || sidebar.collapsed
         let mx = sw, mw = b.width - sw - aw
         var top = b.height
         let tbh: CGFloat = 40
-        toolbar.leftInset = (isPopup || (sidebar.collapsed && !full)) ? (full ? 0 : 72) - (isPopup ? 0 : 0) : 0
-        if isPopup && !full { toolbar.leftInset = 72 }
+        // Leave room for the traffic lights when the toolbar reaches the window's left edge.
+        toolbar.leftInset = full ? 0 : isPopup ? 72 : sidebar.collapsed ? max(0, 78 - sw) : 0
         toolbar.frame = NSRect(x: mx, y: top - tbh, width: mw, height: tbh); top -= tbh
         let showFav = !isPopup && Store.shared.settings.showFavoritesBar
         favbar.isHidden = !showFav
@@ -97,7 +110,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let m: CGFloat = (isPopup || full) ? 0 : BrowserWindowController.cardMargin
         let cardRight = aw > 0 ? m / 2 : m
         contentHost.layer?.cornerRadius = m > 0 ? BrowserWindowController.cardRadius : 0
-        contentHost.frame = NSRect(x: mx + (sidebar.collapsed || isPopup ? m : 0), y: m, width: max(0, mw - cardRight - (sidebar.collapsed || isPopup ? m : 0)), height: max(0, top - m))
+        let left: CGFloat = isPopup ? m : 0   // the tab strip already spaces the card from the left edge
+        contentHost.frame = NSRect(x: mx + left, y: m, width: max(0, mw - cardRight - left), height: max(0, top - m))
         current?.webView?.frame = contentHost.bounds
         if let f = findBar { f.frame = NSRect(x: contentHost.frame.maxX - 372, y: top - 48, width: 360, height: 40) }
         if let a = agent, !a.isHidden { a.frame = NSRect(x: b.width - aw + m / 2, y: m, width: aw - m - m / 2, height: b.height - 2 * m) }
@@ -120,6 +134,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func windowDidResize(_ n: Notification) { layoutAll() }
     func windowDidExitFullScreen(_ n: Notification) { layoutAll() }
     func windowDidEnterFullScreen(_ n: Notification) { layoutAll() }
+    func windowDidResignKey(_ n: Notification) { sidebar.closePeekIfOutside() }
     func windowDidBecomeKey(_ n: Notification) { app.lastKey = self; current?.lastViewed = Date() }
 
     func windowWillClose(_ n: Notification) {

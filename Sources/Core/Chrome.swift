@@ -47,3 +47,19 @@ public enum OTPQuick {
         return Double(h % 360) / 360
     }
 }
+
+/// Sizes of the window chrome around the page card.
+public enum ChromeLayout {
+    /// Width of the collapsed tab strip (icons only).
+    public static let railWidth: CGFloat = 44
+    /// Gap between the page card and the window edges, kept thin like Edge.
+    public static let cardMargin: CGFloat = 4
+    /// Width the page has to leave free for the tabs. A hover-expanded strip floats over the page, so it reserves only the rail.
+    public static func reserved(collapsed: Bool, width: Double) -> CGFloat {
+        collapsed ? railWidth : CGFloat(width)
+    }
+    /// Width the tab strip is drawn at.
+    public static func shown(collapsed: Bool, peeking: Bool, width: Double) -> CGFloat {
+        collapsed && !peeking ? railWidth : CGFloat(width)
+    }
+}

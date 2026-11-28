@@ -38,6 +38,7 @@ public struct Settings: Codable, Equatable {
     public var autofill = true
     public var showFavoritesBar = true
     public var sidebarCollapsed = false
+    public var sidebarHoverExpand = true // a collapsed tab strip opens over the page while the pointer is on it
     public var sidebarWidth = 240.0
     public var theme = "system"          // system | light | dark
     public var downloadsDir = "~/Downloads"
@@ -58,6 +59,7 @@ public struct Settings: Codable, Equatable {
         g(.searchEngine, &searchEngine); g(.searchSuggestions, &searchSuggestions); g(.restoreSession, &restoreSession)
         g(.autoCloseHours, &autoCloseHours); g(.sleepMinutes, &sleepMinutes); g(.savePasswords, &savePasswords)
         g(.autofill, &autofill); g(.showFavoritesBar, &showFavoritesBar); g(.sidebarCollapsed, &sidebarCollapsed)
+        g(.sidebarHoverExpand, &sidebarHoverExpand)
         g(.sidebarWidth, &sidebarWidth); g(.theme, &theme); g(.downloadsDir, &downloadsDir); g(.recordingsDir, &recordingsDir)
         g(.recordFps, &recordFps); g(.recordShowClicks, &recordShowClicks); g(.recordMic, &recordMic)
         g(.agentModel, &agentModel); g(.agentAttachPage, &agentAttachPage); g(.agentCanAct, &agentCanAct); g(.mcp, &mcp)

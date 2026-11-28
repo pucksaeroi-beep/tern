@@ -63,6 +63,22 @@ enum NativeInput {
         chain(steps, done: done)
     }
 
+    /// Clicks several points one after another in one go (tiles of a timed puzzle, a row of checkboxes).
+    static func clicks(_ wv: WKWebView, at ps: [CGPoint], mods: NSEvent.ModifierFlags = [], done: @escaping () -> Void) {
+        guard let p = ps.first else { return done() }
+        click(wv, at: p, mods: mods) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { clicks(wv, at: Array(ps.dropFirst()), mods: mods, done: done) }
+        }
+    }
+
+    /// Press and keep holding (press-and-hold buttons, "show answer while held", long-press menus). Call `release` after.
+    static func hold(_ wv: WKWebView, at p: CGPoint, done: @escaping () -> Void) {
+        chain([{ mouse(wv, .mouseMoved, p) }, { mouse(wv, .leftMouseDown, p) }], done: done)
+    }
+    static func release(_ wv: WKWebView, at p: CGPoint, done: @escaping () -> Void) {
+        chain([{ mouse(wv, .leftMouseUp, p) }], done: done)
+    }
+
     /// Press at `from`, move in small steps, release at `to` (sliders, canvas drawing, map panning, sortable lists).
     static func drag(_ wv: WKWebView, from a: CGPoint, to b: CGPoint, steps n: Int = 12, done: @escaping () -> Void) {
         var steps: [() -> Void] = [{ mouse(wv, .mouseMoved, a) }, { mouse(wv, .leftMouseDown, a) }]

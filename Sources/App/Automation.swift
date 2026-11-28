@@ -10,6 +10,17 @@ final class Automation: MCPHost {
     private var trustUntil: [String: Date] = [:]
     /// Web-view points per pixel of the latest visible screenshot of each tab, so mouse_* x,y match what the model saw.
     private var shotScale: [String: CGFloat] = [:]
+    /// Where that screenshot starts in the web view (points); not zero after a zoomed screenshot of a region or element.
+    private var shotOrigin: [String: CGPoint] = [:]
+    private var shotSize: [String: CGSize] = [:]
+
+    /// Captures the same part of the page, at the same size, as the latest screenshot of the tab, so its x,y stay valid.
+    private func sameView(_ wv: WKWebView, _ t: Tab, done: @escaping (CGImage?) -> Void) {
+        guard let size = shotSize[t.id], let k = shotScale[t.id] else { return Snap.visible(wv) { done($0.map { Snap.scaled($0, maxWidth: 1000) }) } }
+        let o = shotOrigin[t.id] ?? .zero
+        Snap.visible(wv, rect: CGRect(x: o.x, y: o.y, width: size.width * k, height: size.height * k), width: size.width, done: done)
+    }
+
     private var hands: Bool { Store.shared.settings.realInput }
 
     init(app: AppDelegate) { self.app = app }
@@ -87,8 +98,16 @@ final class Automation: MCPHost {
         /// Screenshot pixels → web-view points.
         func point(_ t: Tab, _ xk: String, _ yk: String) -> CGPoint? {
             guard let x = num(xk), let y = num(yk) else { return nil }
-            let k = shotScale[t.id] ?? 1
-            return CGPoint(x: x * Double(k), y: y * Double(k))
+            return toView(t, x, y)
+        }
+        func toView(_ t: Tab, _ x: Double, _ y: Double) -> CGPoint {
+            let k = Double(shotScale[t.id] ?? 1), o = shotOrigin[t.id] ?? .zero
+            return CGPoint(x: Double(o.x) + x * k, y: Double(o.y) + y * k)
+        }
+        /// Web-view points → pixels of the latest screenshot (to report back what the model sees).
+        func toShot(_ t: Tab, _ p: CGPoint) -> String {
+            let k = shotScale[t.id] ?? 1, o = shotOrigin[t.id] ?? .zero
+            return "\(Int((p.x - o.x) / k)),\(Int((p.y - o.y) / k))"
         }
         /// What is under a point (in web-view points), as the page sees it.
         func under(_ t: Tab, _ wv: WKWebView, _ p: CGPoint, _ ok: @escaping (String) -> Void) {
@@ -156,21 +175,50 @@ final class Automation: MCPHost {
         case "screenshot":
             needTab { t in
                 let maxW = min(1600, max(320, n("max_width") ?? 1000))
-                let finish: (CGImage?) -> Void = { img in
-                    guard let img = img else { return done(.error("Could not capture the tab.")) }
+                // A zoom: part of the view (points), from `region` [x, y, w, h] of the latest screenshot or from an element ref.
+                var zoom: CGRect? = nil
+                if let r = args["region"] as? [Any] {
+                    let v = r.compactMap { ($0 as? Double) ?? ($0 as? Int).map(Double.init) }
+                    guard v.count == 4, v[2] > 0, v[3] > 0 else { return done(.error("region is [x, y, width, height] in pixels of the latest screenshot")) }
+                    let a = toView(t, v[0], v[1]), z = toView(t, v[0] + v[2], v[1] + v[3])
+                    zoom = CGRect(x: a.x, y: a.y, width: z.x - a.x, height: z.y - a.y)
+                }
+                let finish: (CGImage?) -> Void = { full in
+                    guard let img = full else { return done(.error("Could not capture the tab.")) }
+                    let origin = zoom?.origin ?? .zero, viewW = zoom?.width ?? t.webView?.bounds.width ?? 0
                     var s = Snap.scaled(img, maxWidth: maxW)
-                    var note = "\(t.id) \(s.width)×\(s.height) — \(self.line(t))"
-                    if !b("full_page"), let wv = t.webView, s.width > 0 {
-                        self.shotScale[t.id] = wv.bounds.width / CGFloat(s.width)
-                        if self.hands { note += "\nMouse & keyboard mode: mouse_click x,y = pixels in this image." }
+                    var note = "\(t.id) \(s.width)×\(s.height)\(zoom != nil ? " zoom of the page at \(Int(origin.x)),\(Int(origin.y)) (\(Int(viewW)) pt wide)" : "") — \(self.line(t))"
+                    if !b("full_page"), s.width > 0, viewW > 0 {
+                        self.shotScale[t.id] = viewW / CGFloat(s.width)
+                        self.shotOrigin[t.id] = origin
+                        self.shotSize[t.id] = CGSize(width: s.width, height: s.height)
+                        if self.hands { note += "\nMouse & keyboard mode: mouse_click x,y = pixels in this image\(zoom != nil ? " (this zoom)" : "")." }
                     }
                     if b("grid") { s = Snap.grid(s) }
                     guard let d = Snap.jpeg(s, quality: 0.6) else { return done(.error("Could not encode the image.")) }
                     var r = ToolResult.image(d.base64EncodedString(), mime: "image/jpeg", note: note); r.target = t.host; done(r)
                 }
-                t.whenLoaded(timeout: 15) { _ in
-                    if b("full_page") { Snap.fullPage(t, maxPoints: 12000, done: finish) }
-                    else if let wv = t.webView { Snap.visible(wv, done: finish) } else { finish(nil) }
+                let take = {
+                    t.whenLoaded(timeout: 15) { _ in
+                        if b("full_page") && zoom == nil { Snap.fullPage(t, maxPoints: 12000, done: finish) }
+                        else if let wv = t.webView, let z = zoom {
+                            let r = z.intersection(wv.bounds)
+                            guard !r.isNull, r.width >= 4, r.height >= 4 else { return done(.error("That region is outside the visible page.")) }
+                            zoom = r
+                            // Up to 4× the page's size, so small pictures come out sharp.
+                            Snap.visible(wv, rect: r, width: min(CGFloat(maxW), r.width * 4), done: finish)
+                        }
+                        else if let wv = t.webView { Snap.visible(wv, done: finish) } else { finish(nil) }
+                    }
+                }
+                guard let ref = args["ref"] as? String, !ref.isEmpty, zoom == nil else { return take() }
+                js(t, "rectOf", ["ref": ref, "text": ""]) { v in
+                    let d = v as? [String: Any] ?? [:]
+                    let vw = d["vw"] as? Double ?? 0, W = Double(t.webView?.bounds.width ?? 0)
+                    let k = vw > 0 ? W / vw : 1, pad = 8.0
+                    zoom = CGRect(x: ((d["l"] as? Double ?? 0) - pad) * k, y: ((d["t"] as? Double ?? 0) - pad) * k,
+                                  width: ((d["w"] as? Double ?? 0) + 2 * pad) * k, height: ((d["h"] as? Double ?? 0) + 2 * pad) * k)
+                    take()
                 }
             }
 
@@ -274,6 +322,43 @@ final class Automation: MCPHost {
         case "scroll":
             needTab { t in js(t, "scroll", ["to": args["to"] as? String ?? "", "dy": n("dy") ?? 0]) { v in done(.text((v as? String) ?? "scrolled")) } }
 
+        case "mouse_click" where args["points"] != nil:
+            needTab { t in
+                let raw = args["points"] as? [Any] ?? []
+                let ps: [CGPoint] = raw.compactMap { e in
+                    let v = (e as? [Any] ?? []).compactMap { ($0 as? Double) ?? ($0 as? Int).map(Double.init) }
+                    return v.count == 2 ? toView(t, v[0], v[1]) : nil
+                }
+                guard !ps.isEmpty, ps.count == raw.count, ps.count <= 40 else { return done(.error("points is a list of [x, y] pairs (at most 40), pixels of the latest screenshot")) }
+                let before = t.url
+                shown(t) { wv in
+                    NativeInput.clicks(wv, at: ps, mods: NativeInput.mods(args["modifiers"] as? [String] ?? [])) {
+                        settle(t, "clicked \(ps.count) points: " + ps.map { toShot(t, $0) }.joined(separator: " "), before: before)
+                    }
+                }
+            }
+
+        case "mouse_click" where (n("hold_ms") ?? 0) > 0:
+            needTab { t in
+                guard let p = point(t, "x", "y") else { return done(.error("Give x and y")) }
+                let ms = self.clamp(n("hold_ms") ?? 800, 100, 10000)
+                shown(t) { wv in under(t, wv, p) { what in
+                    NativeInput.hold(wv, at: p) {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + Double(ms) / 1000) {
+                            // Look while the button is still down: press-and-hold buttons often show something only then.
+                            self.sameView(wv, t) { img in
+                                NativeInput.release(wv, at: p) {
+                                    let msg = "held \(what) for \(ms) ms, then released. The screenshot was taken while it was held (same view as your last screenshot, so x,y still match)."
+                                    guard let s = img else { return done(.text(msg)) }
+                                    guard let d = Snap.jpeg(s, quality: 0.6) else { return done(.text(msg)) }
+                                    var r = ToolResult.image(d.base64EncodedString(), mime: "image/jpeg", note: msg); r.target = t.host; done(r)
+                                }
+                            }
+                        }
+                    }
+                } }
+            }
+
         case "mouse_click", "mouse_move":
             needTab { t in
                 guard let p = point(t, "x", "y") else { return done(.error("Give x and y")) }
@@ -304,7 +389,7 @@ final class Automation: MCPHost {
                     let dy = n("dy") ?? (args["dx"] == nil ? 400 : 0), dx = n("dx") ?? 0
                     NativeInput.scroll(wv, at: p, dx: dx, dy: dy) {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                            js(t, "scroll", ["to": "", "dy": 0, "report": true]) { v in done(.text("scrolled at \(Int(p.x / (self.shotScale[t.id] ?? 1))),\(Int(p.y / (self.shotScale[t.id] ?? 1))) — page \((v as? String) ?? "")")) }
+                            js(t, "scroll", ["to": "", "dy": 0, "report": true]) { v in done(.text("scrolled at \(toShot(t, p)) — page \((v as? String) ?? "")")) }
                         }
                     }
                 }

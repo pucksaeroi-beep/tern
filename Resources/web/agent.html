@@ -91,6 +91,14 @@
   /* History and Scripts sheets cover the chat below the header. */
   .sheet { position: absolute; left: 0; right: 0; bottom: 0; top: 44px; display: none; flex-direction: column; background: var(--bg); border-radius: 0 0 10px 10px; z-index: 5; }
   .sheet.open { display: flex; }
+  #rulesSheet .body { flex: 1; overflow-y: auto; padding: 0 12px 12px; display: flex; flex-direction: column; gap: 6px; }
+  #rulesSheet label { font-size: 12px; font-weight: 600; margin-top: 6px; }
+  #rulesSheet label small { font-weight: 400; color: var(--muted, #888); }
+  #rulesSheet textarea { width: 100%; box-sizing: border-box; min-height: 110px; resize: vertical; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; font-size: 12.5px; line-height: 1.45; outline: none; }
+  #rulesSheet textarea:focus { border-color: var(--accent); }
+  #rulesSheet .acts { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+  #rulesSheet .acts { justify-content: flex-end; }
+  #rMsg { font-size: 11.5px; color: var(--muted, #888); text-align: right; }
   .sheet h4 { margin: 4px 14px 8px; font-size: 13px; display: flex; align-items: center; gap: 8px; }
   .sheet h4 span { flex: 1; }
   .sheet .list { flex: 1; overflow-y: auto; padding: 0 12px 12px; display: flex; flex-direction: column; gap: 6px; }
@@ -135,6 +143,7 @@
   <b><i>✦</i> Agent</b>
   <button class="ib" id="hist" title="History"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></button>
   <button class="ib" id="scr" title="Automation scripts"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span class="dot" id="scrdot"></span></button>
+  <button class="ib" id="rules" title="Instructions — your own rules for the AI, for every site or just this one"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h11l5 5v11H4z"/><path d="M8 12h8M8 16h6M8 8h4"/></svg><span class="dot" id="rulesdot"></span></button>
   <button class="ib" id="exp" title="Export this chat as Markdown (.md)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg></button>
   <button class="ib" id="new" title="New chat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
   <button class="ib" id="close" title="Close (⇧⌘A)"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
@@ -167,6 +176,17 @@
   <h4><span>Automation scripts</span><button class="ib" data-close title="Back to chat">✕</button></h4>
   <button class="cta" id="scrNew">✦ Ask the AI to write a script for this site</button>
   <div class="list" id="slist"></div>
+</div>
+<div class="sheet" id="rulesSheet">
+  <h4><span>Instructions for the AI</span><button class="ib" data-close title="Back to chat">✕</button></h4>
+  <div class="body">
+    <label for="rSite">This site <small id="rHost"></small></label>
+    <textarea id="rSite" placeholder="Rules, tricks and what worked on this site. Sent with every message here.&#10;e.g. Each round is a riddle: the title is the expression of a face hidden in an everyday object. Hold “Show Answer” after a miss."></textarea>
+    <label for="rAll">Every site</label>
+    <textarea id="rAll" placeholder="How the AI should always work.&#10;e.g. Reply in Thai. Before a game, read its rules. Ask before buying anything."></textarea>
+    <div class="acts"><button class="cta" id="rLearn" title="Ask the AI to write notes for this site from this chat">✦ Write site notes from this chat</button><button class="cta" id="rSave">Save</button></div>
+    <div id="rMsg"></div>
+  </div>
 </div>
 <div id="toast"></div>
 
@@ -315,10 +335,18 @@ function addPointed(el) {
 }
 
 // ---- sheets ----
-function closeSheets() { document.querySelectorAll('.sheet').forEach((s) => s.classList.remove('open')); $('hist').classList.remove('on'); $('scr').classList.remove('on'); }
+function closeSheets() { document.querySelectorAll('.sheet').forEach((s) => s.classList.remove('open')); ['hist', 'scr', 'rules'].forEach((b) => $(b).classList.remove('on')); }
 function openSheet(id, btn) { const open = !$(id).classList.contains('open'); closeSheets(); if (open) { $(id).classList.add('open'); $(btn).classList.add('on'); } return open; }
 document.querySelectorAll('[data-close]').forEach((b) => { b.onclick = closeSheets; });
 $('hist').onclick = () => { if (openSheet('histSheet', 'hist')) { post({ type: 'history' }); $('hq').value = ''; $('hq').focus(); } };
+let rulesHost = '';
+$('rules').onclick = () => { if (openSheet('rulesSheet', 'rules')) { $('rMsg').textContent = ''; post({ type: 'rules' }); } };
+$('rSave').onclick = () => post({ type: 'saveRules', all: $('rAll').value, site: $('rSite').value, host: rulesHost });
+$('rLearn').onclick = () => {
+  closeSheets();
+  input.value = `From what happened in this chat, write short notes for ${rulesHost || 'this site'} that would help you next time: the real rules, tricks, what worked and what failed. Just the notes, as a list — I will paste them into the site's instructions.`;
+  setMode('ask'); grow(); input.focus();
+};
 $('scr').onclick = () => { if (openSheet('scrSheet', 'scr')) post({ type: 'scripts' }); };
 $('hq').oninput = () => renderHistory();
 $('scrNew').onclick = () => {
@@ -416,11 +444,18 @@ window.agent = {
         $('ctx').title = e.url;
         attach = e.attach; showAttach();
         if ($('scrSheet').classList.contains('open')) post({ type: 'scripts' });
+        $('rulesdot').style.display = e.notes ? 'block' : 'none';
+        if ($('rulesSheet').classList.contains('open')) post({ type: 'rules' });
         break;
       }
       case 'focus': input.focus(); break;
       case 'user': bubble(e.text, e.act); setBusy(true); break;
       case 'hands': showHands(!!e.on, e.announce); break;
+      case 'rules':
+        rulesHost = e.host || ''; $('rAll').value = e.all || ''; $('rSite').value = e.site || '';
+        $('rHost').textContent = rulesHost ? '· ' + rulesHost : '(open a website first)'; $('rSite').disabled = !rulesHost;
+        break;
+      case 'rulesSaved': $('rMsg').textContent = 'Saved — used from your next message.'; $('rulesdot').style.display = $('rSite').value.trim() ? 'block' : 'none'; break;
       case 'reading': $('hint').textContent = 'Reading the page…'; break;
       case 'start': $('hint').textContent = ''; startAnswer(); setBusy(true); break;
       case 'model': curModel = e.model; break;

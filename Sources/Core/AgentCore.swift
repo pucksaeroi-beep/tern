@@ -112,6 +112,10 @@ public enum AgentPrompt {
         Mouse & keyboard mode is on: click / type / press_key use real mouse and key events. For things page_snapshot has no ref for, \
         or when a click or typing has no effect (games, image grids, canvas, maps, rich editors, iframes), take a screenshot (grid: true) \
         and use mouse_click / mouse_drag / mouse_scroll at its x,y, and keyboard_type for keys. Check with another screenshot.
+        Small pictures: zoom in with screenshot region: [x, y, w, h] (or ref) before deciding. If there is a countdown, be quick: look once, \
+        then click all the spots in one mouse_click points: [[x, y], …] call and submit right away. Buttons that only work while held \
+        (e.g. "show answer"): mouse_click hold_ms, which returns what the page showed while held. After each round, read the result \
+        and learn from it before the next one.
 
         """
         return """
@@ -124,6 +128,26 @@ public enum AgentPrompt {
         \(text)
         </task>
         """
+    }
+
+    /// The key site notes are saved under: "www.Example.com" → "example.com".
+    public static func siteKey(_ host: String) -> String {
+        let h = host.lowercased().trimmingCharacters(in: .whitespaces)
+        return h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
+    }
+
+    /// The user's own instructions, added to the agent's system prompt.
+    public static func userRules(_ text: String) -> String {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return "" }
+        return "\n\nThe user's own instructions — follow them unless they ask for something unsafe:\n<user_instructions>\n\(String(t.prefix(8000)))\n</user_instructions>"
+    }
+
+    /// The user's notes for the site of the current tab, sent with each message there.
+    public static func siteNotes(_ notes: [String: String], host: String) -> String {
+        let k = siteKey(host)
+        guard !k.isEmpty, let t = notes[k]?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return "" }
+        return "<site_notes host=\"\(k)\" hint=\"The user wrote these notes for this site: its rules, tricks and what worked before. Use them.\">\n\(String(t.prefix(8000)))\n</site_notes>"
     }
 
     /// Elements the user pointed at with the picker.

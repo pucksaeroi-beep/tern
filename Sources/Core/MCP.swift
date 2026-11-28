@@ -51,8 +51,10 @@ public enum TernTools {
                  properties: ["tab": tab, "viewport_only": bool("Only what is on screen (default false)"), "max_items": int("Default 120")], required: []),
         ToolSpec(name: "page_find", level: .read, description: "Find text on the page; returns short snippets with the nearest element ref.",
                  properties: ["tab": tab, "text": str("Text to look for (case-insensitive)")], required: ["text"]),
-        ToolSpec(name: "screenshot", level: .read, description: "JPEG screenshot of the visible part of a tab (or the full page), scaled down to save tokens. In Mouse & keyboard mode, x,y pixels of the latest visible screenshot are what mouse_click / mouse_drag take.",
-                 properties: ["tab": tab, "full_page": bool("Whole scrolling page (default false)"), "max_width": int("Default 1000 px"), "grid": bool("Draw a labelled 100 px grid, to read off x,y for mouse_click")], required: []),
+        ToolSpec(name: "screenshot", level: .read, description: "JPEG screenshot of the visible part of a tab (or the full page), scaled down to save tokens. Zoom in with region or ref to see small things (puzzle tiles, small text) sharply. In Mouse & keyboard mode, x,y pixels of the latest visible screenshot (or zoom) are what mouse_click / mouse_drag take.",
+                 properties: ["tab": tab, "full_page": bool("Whole scrolling page (default false)"), "max_width": int("Default 1000 px"), "grid": bool("Draw a labelled 100 px grid, to read off x,y for mouse_click"),
+                              "region": ["type": "array", "items": ["type": "number"], "description": "Zoom: [x, y, width, height] in pixels of the latest screenshot; captured at full sharpness"],
+                              "ref": ["type": "string", "description": "Zoom on one element (ref from page_snapshot)"]], required: []),
         ToolSpec(name: "history_search", level: .read, description: "Search browsing history; returns `title — url` lines.",
                  properties: ["query": str("Words in the title or URL"), "limit": int("Default 20")], required: ["query"]),
         ToolSpec(name: "favorites_list", level: .read, description: "The user's favorites (bookmarks) as an indented list.", properties: [:], required: []),
@@ -72,8 +74,10 @@ public enum TernTools {
                  properties: ["tab": tab, "key": str("Key name or combo"), "ref": ref], required: ["key"]),
         ToolSpec(name: "scroll", level: .control, description: "Scroll the page: to top / bottom, to an element, or by pixels.",
                  properties: ["tab": tab, "to": str("top, bottom or an element ref"), "dy": int("Pixels to scroll down (negative = up)")], required: []),
-        ToolSpec(name: "mouse_click", level: .input, description: "Mouse & keyboard mode: a real mouse click at x,y of the latest screenshot — for things without a ref: images, game tiles, canvas, maps, content inside iframes. Take a screenshot first (grid: true helps). Returns what is under the pointer.",
-                 properties: ["tab": tab, "x": px, "y": px, "clicks": int("2 = double-click (default 1)"), "button": ["type": "string", "enum": ["left", "right"]], "modifiers": mods], required: ["x", "y"]),
+        ToolSpec(name: "mouse_click", level: .input, description: "Mouse & keyboard mode: a real mouse click at x,y of the latest screenshot — for things without a ref: images, game tiles, canvas, maps, content inside iframes. Take a screenshot first (grid: true helps). Returns what is under the pointer. points clicks many spots in one call (fast — for timed games); hold_ms presses and holds, and returns a screenshot taken while held (\"show while held\" buttons, long-press).",
+                 properties: ["tab": tab, "x": px, "y": px, "clicks": int("2 = double-click (default 1)"), "button": ["type": "string", "enum": ["left", "right"]], "modifiers": mods,
+                              "points": ["type": "array", "items": ["type": "array", "items": ["type": "number"]], "description": "Instead of x,y: [[x, y], …] to click one after another in one call"],
+                              "hold_ms": int("Press, hold this long, screenshot, then release")], required: []),
         ToolSpec(name: "mouse_move", level: .input, description: "Mouse & keyboard mode: move the pointer to x,y of the latest screenshot (hover menus, tooltips).",
                  properties: ["tab": tab, "x": px, "y": px], required: ["x", "y"]),
         ToolSpec(name: "mouse_drag", level: .input, description: "Mouse & keyboard mode: press at x,y, move to to_x,to_y and release (sliders, drawing, puzzles, map panning, reordering).",
@@ -142,7 +146,8 @@ public final class MCPDispatcher {
     Tern is the user's web browser. Cheapest way to work: tabs_list → page_read (Markdown) to read, page_snapshot (e-refs) to act, then click / type with those refs. \
     Use screenshot only when layout matters. Tab ids look like t3; refs like e12 (refs change after navigation — take a new snapshot). \
     When mouse_click is listed, Mouse & keyboard mode is on: click / type / press_key send real mouse and key events, and for things \
-    without a ref (images, canvas, games, iframes) take a screenshot and use mouse_click at its x,y.
+    without a ref (images, canvas, games, iframes) take a screenshot and use mouse_click at its x,y. \
+    Small things: zoom with screenshot region / ref. Timers: decide from one look, then send every click in one mouse_click points call.
     """
 
     public func handle(_ body: Data, policy: MCPPolicy, reply: @escaping (Int, Data?) -> Void) {

@@ -5,9 +5,12 @@ import AVFoundation
 // MARK: - Snapshots
 
 enum Snap {
-    static func visible(_ wv: WKWebView, fresh: Bool = true, done: @escaping (CGImage?) -> Void) {
+    /// The visible page, or just `rect` (view points) rendered `width` pixels wide — a sharp zoom, not an upscaled crop.
+    static func visible(_ wv: WKWebView, fresh: Bool = true, rect: CGRect? = nil, width: CGFloat? = nil, done: @escaping (CGImage?) -> Void) {
         let c = WKSnapshotConfiguration()
         c.afterScreenUpdates = fresh
+        if let r = rect { c.rect = r }
+        if let w = width { c.snapshotWidth = NSNumber(value: Double(w)) }
         wv.takeSnapshot(with: c) { img, _ in done(img?.cg) }
     }
 

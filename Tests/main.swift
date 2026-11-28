@@ -236,6 +236,11 @@ test("MCP over HTTP: auth, tool levels, confirmation") {
     policy.realInput = true
     names = (((rpc("tools/list", [:]).1?["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
     check(["mouse_click", "mouse_drag", "mouse_scroll", "mouse_move", "keyboard_type"].allSatisfy(names.contains), "mouse & keyboard tools listed when on")
+    let tools = ((rpc("tools/list", [:]).1?["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []
+    func props(_ n: String) -> [String: Any] { ((tools.first { $0["name"] as? String == n }?["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]) ?? [:] }
+    check(props("mouse_click")["points"] != nil && props("mouse_click")["hold_ms"] != nil, "mouse_click takes many points and press-and-hold")
+    check(props("screenshot")["region"] != nil && props("screenshot")["ref"] != nil, "screenshot can zoom on a region or element")
+    check((tools.first { $0["name"] as? String == "mouse_click" }?["inputSchema"] as? [String: Any])?["required"] as? [String] == [], "mouse_click needs x,y or points, not both")
     policy.realInput = false
     host.confirmAnswer = false
     let declined = rpc("tools/call", ["name": "click", "arguments": ["ref": "e1"]]).1?["result"] as? [String: Any]
@@ -272,6 +277,17 @@ test("agent chat export, model names, prompts") {
     eq(ModelName.pretty("bogus"), "Bogus")
     check(AgentPrompt.act("find embeddings", tab: "t3").contains("tab t3") && AgentPrompt.act("x", tab: "t3").contains("<task mode=\"browser\">"), "act prompt")
     check(AgentPrompt.act("x", tab: "t1", hands: true).contains("mouse_click") && !AgentPrompt.act("x", tab: "t1").contains("mouse_click"), "act prompt mentions mouse tools only in Mouse & keyboard mode")
+    check(AgentPrompt.act("x", tab: "t1", hands: true).contains("points") && AgentPrompt.act("x", tab: "t1", hands: true).contains("hold_ms"), "act prompt explains timed rounds and press-and-hold")
+    eq(AgentPrompt.siteKey("WWW.Example.com"), "example.com")
+    eq(AgentPrompt.userRules("  \n "), "")
+    check(AgentPrompt.userRules("Reply in Thai").contains("<user_instructions>\nReply in Thai"), "user rules go into the system prompt")
+    let sn = AgentPrompt.siteNotes(["example.com": "Hold Show Answer"], host: "www.example.com")
+    check(sn.contains("host=\"example.com\"") && sn.contains("Hold Show Answer"), "site notes match the host without www")
+    eq(AgentPrompt.siteNotes(["example.com": "x"], host: "other.com"), "")
+    eq(AgentPrompt.siteNotes(["example.com": "   "], host: "example.com"), "")
+    var st = Settings(); st.agentInstructions = "a"; st.siteInstructions = ["x.com": "b"]
+    let back = try! JSONDecoder().decode(Settings.self, from: JSONEncoder().encode(st))
+    eq(back.agentInstructions, "a"); eq(back.siteInstructions, ["x.com": "b"])
     let p = AgentPrompt.picked([["ref": "e4", "role": "button", "selector": "#login", "text": "Sign in", "html": "<button id=\"login\">"]])
     check(p.contains("ref=\"e4\"") && p.contains("selector=\"#login\"") && p.contains(">Sign in"), "picked element prompt")
     eq(AgentPrompt.picked([]), "")

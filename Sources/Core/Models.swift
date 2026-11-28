@@ -52,6 +52,8 @@ public struct Settings: Codable, Equatable {
     public var realInput = false         // "Mouse & keyboard" mode: AI tools send real mouse / key events and can click at screenshot positions
     public var agentWidth = 400.0        // the agent panel is dragged wider or narrower by its left edge
     public var agentModels: [String: ModelStatus] = [:]   // alias → last check / real model id
+    public var agentInstructions = ""    // the user's own rules for the agent, on every site
+    public var siteInstructions: [String: String] = [:]   // host (no www.) → the user's notes for that site
     public var mcp = MCPSettings()
 
     public init() {}
@@ -67,6 +69,7 @@ public struct Settings: Codable, Equatable {
         g(.recordFps, &recordFps); g(.recordShowClicks, &recordShowClicks); g(.recordMic, &recordMic)
         g(.agentModel, &agentModel); g(.agentAttachPage, &agentAttachPage); g(.agentCanAct, &agentCanAct); g(.mcp, &mcp)
         g(.agentWidth, &agentWidth); g(.agentModels, &agentModels); g(.realInput, &realInput)
+        g(.agentInstructions, &agentInstructions); g(.siteInstructions, &siteInstructions)
     }
 }
 

@@ -288,7 +288,7 @@
     const cx = Math.min(Math.max(r.left + r.width / 2, 1), innerWidth - 1), cy = Math.min(Math.max(r.top + r.height / 2, 1), innerHeight - 1);
     const top = document.elementFromPoint(cx, cy);
     const covered = top && top !== el && !el.contains(top) && !top.contains(el) ? `${roleOf(top)} "${clean(labelOf(top) || looks(top), 40)}"` : '';
-    return { x: cx, y: cy, vw: innerWidth, ref: refOf(el), what: `${roleOf(el)} "${clean(labelOf(el) || looks(el), 60)}"`, covered };
+    return { x: cx, y: cy, l: r.left, t: r.top, w: r.width, h: r.height, vw: innerWidth, ref: refOf(el), what: `${roleOf(el)} "${clean(labelOf(el) || looks(el), 60)}"`, covered };
   }
   function at({ x, y }) {
     const el = document.elementFromPoint(x, y);

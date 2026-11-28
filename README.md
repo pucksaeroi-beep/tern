@@ -95,7 +95,8 @@ Edge has the best vertical tabs, but it's Chromium: a large app that uses more m
 - **⇧⌘A** or the ✦ button opens a chat about the current page: summarize, translate, explain, compare.
 - **Do on page** (⌘↩): type only *what* you want, like “find embedding models”, and the AI uses this tab itself: the site's search, filters, menus and links. Then it reports back with links and a table.
 - **🎯 Point**: click the target button, then any element on the page. The AI gets its role, text, `ref` and a CSS selector, so you can say “click this to log in”.
-- **🖱 Mouse & keyboard mode** (the mouse button under the chat box, off by default): for pages where clicking by element doesn't work, like games, image grids, canvas, maps, rich editors and iframes. The AI looks at a screenshot (with a coordinate grid), clicks, drags and scrolls at x,y, and types with real key presses. The page gets real, trusted events. Your own pointer never moves, and macOS asks for no permission, because the events go only to Tern's page. Turn it off again when you don't need it.
+- **🖱 Mouse & keyboard mode** (the mouse button under the chat box, off by default): for pages where clicking by element doesn't work, like games, image grids, canvas, maps, rich editors and iframes. The AI looks at a screenshot (with a coordinate grid), clicks, drags and scrolls at x,y, and types with real key presses. The page gets real, trusted events. Your own pointer never moves, and macOS asks for no permission, because the events go only to Tern's page. Turn it off again when you don't need it. It can zoom into part of the page for a sharp look, click many spots in one go (for timed games), and press and hold a button while it looks (e.g. "show answer while held").
+- **📄 Instructions** (button at the top of the agent panel): your own rules for the AI, for every site (e.g. "reply in Thai") or for just the site you are on (its rules and tricks, sent with every message there). A green dot shows that this site has notes. "Write site notes from this chat" asks the AI to sum up what it learned so you can paste it in.
 - **Resizable**: drag the panel's left edge, or double-click it to switch to a wide panel. Tables scroll inside their own frame, with “Widen panel” and “Copy table” (pastes into a spreadsheet).
 - **History** 🕘 keeps every chat (not private windows); open one to carry on where you left off.
 - **Export .md**: save the whole chat, or one answer, as Markdown in Downloads.
@@ -136,7 +137,7 @@ The tools come in three levels:
 |---|---|
 | Read | `tabs_list`, `page_read`, `page_snapshot`, `page_find`, `screenshot`, `history_search`, `favorites_list` |
 | Read & control | Everything in Read, plus `tab_open`, `tab_select`, `tab_close`, `navigate`, `click`, `type`, `select_option`, `press_key`, `scroll`, `wait_for`, `export_markdown` |
-| Mouse & keyboard (opt-in) | `mouse_click`, `mouse_move`, `mouse_drag`, `mouse_scroll`, `keyboard_type`. With it on, `click` / `type` / `press_key` also send real events |
+| Mouse & keyboard (opt-in) | `mouse_click` (also `points` for many clicks, `hold_ms` to press and hold), `mouse_move`, `mouse_drag`, `mouse_scroll`, `keyboard_type`. With it on, `click` / `type` / `press_key` also send real events. `screenshot` can zoom with `region` or `ref` |
 | Script (opt-in) | `run_js` |
 
 **Built to use few tokens.**
@@ -251,7 +252,8 @@ Tests/main.swift      Test runner (`make test`)
 - **Agent (⇧⌘A)**: แชทกับหน้าที่เปิดอยู่ โดยใช้ Claude Code ที่ล็อกอินไว้แล้วแบบเดียวกับ Kestrel จึงไม่ต้องใส่ API key และส่งเนื้อหาหน้าแค่ครั้งเดียวเพื่อประหยัด token
   - **Do on page**: พิมพ์แค่ว่าอยากได้อะไร เช่น “หา model embeddings” แล้ว AI จะใช้แท็บนี้ค้นและกดเองจนได้คำตอบ
   - **🎯 ชี้ element**: กดปุ่มเป้าแล้วคลิกอะไรก็ได้บนหน้า AI จะรู้ว่าหมายถึงปุ่มไหน เช่น “กดอันนี้เพื่อ login”
-  - **🖱 โหมดเมาส์และคีย์บอร์ด** (ปุ่มรูปเมาส์ใต้ช่องแชท ปิดไว้เป็นค่าเริ่มต้น): เปิดเมื่อ AI กดอะไรไม่ได้ เช่น เกม, ช่องรูปภาพ, canvas, แผนที่, ช่องพิมพ์แบบ Gemini หรือของใน iframe AI จะดูภาพหน้าจอ (มีเส้นตารางบอกพิกัด) แล้วคลิก ลาก หรือเลื่อนที่ตำแหน่ง x,y และพิมพ์ด้วยการกดปุ่มจริง เมาส์จริงของคุณไม่ขยับ และไม่ต้องขอสิทธิ์ Accessibility ใช้เสร็จก็ปิดได้
+  - **🖱 โหมดเมาส์และคีย์บอร์ด** (ปุ่มรูปเมาส์ใต้ช่องแชท ปิดไว้เป็นค่าเริ่มต้น): เปิดเมื่อ AI กดอะไรไม่ได้ เช่น เกม, ช่องรูปภาพ, canvas, แผนที่, ช่องพิมพ์แบบ Gemini หรือของใน iframe AI จะดูภาพหน้าจอ (มีเส้นตารางบอกพิกัด) แล้วคลิก ลาก หรือเลื่อนที่ตำแหน่ง x,y และพิมพ์ด้วยการกดปุ่มจริง เมาส์จริงของคุณไม่ขยับ และไม่ต้องขอสิทธิ์ Accessibility ใช้เสร็จก็ปิดได้ AI ซูมดูบางส่วนของหน้าให้ชัดได้ คลิกหลายจุดในครั้งเดียว (เกมที่จับเวลา) และกดปุ่มค้างไว้พร้อมดูหน้าจอได้ (เช่น ปุ่ม Show Answer ที่ต้องกดค้าง)
+  - **📄 Instructions** (ปุ่มด้านบนของแผง Agent): เขียนคำสั่งของคุณเองให้ AI ได้ ทั้งแบบใช้กับทุกเว็บ (เช่น "ตอบเป็นภาษาไทย") และเฉพาะเว็บที่เปิดอยู่ (กติกาและเคล็ดลับของเว็บนั้น ส่งไปกับทุกข้อความบนเว็บนั้น) ถ้าเว็บนี้มีโน้ตจะมีจุดสีเขียวที่ปุ่ม และปุ่ม "Write site notes from this chat" ให้ AI สรุปสิ่งที่เรียนรู้จากแชทนี้ไว้วางเป็นโน้ตได้
   - ลากขอบซ้ายเพื่อขยายแผงได้ (ดับเบิลคลิกเพื่อสลับเป็นแบบกว้าง) ตารางเลื่อนซ้ายขวาได้ในกรอบของตัวเอง
   - มี History เก็บทุกแชท, Export เป็น .md ได้ทั้งแชทหรือทีละคำตอบ
   - เมนู model แสดงรุ่นจริง (Opus 5.5, Sonnet 5.5…) และเช็คได้ว่าบัญชีใช้รุ่นไหนได้บ้าง

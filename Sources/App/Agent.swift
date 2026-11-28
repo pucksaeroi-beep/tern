@@ -78,7 +78,8 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
 
     func tabChanged() {
         guard let t = browser?.current else { return }
-        emit(["type": "context", "title": t.displayTitle, "url": t.url?.absoluteString ?? "", "attach": attach, "host": t.host])
+        emit(["type": "context", "title": t.displayTitle, "url": t.url?.absoluteString ?? "", "attach": attach, "host": t.host,
+              "notes": !AgentPrompt.siteNotes(Store.shared.settings.siteInstructions, host: t.host).isEmpty])
     }
 
     private func emit(_ e: [String: Any]) {
@@ -104,6 +105,17 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
             Store.shared.settings.realInput = on
             emit(["type": "hands", "on": on, "announce": true])
             if on && !Store.shared.settings.agentCanAct { emit(["type": "error", "message": "Mouse & keyboard mode needs “Agent may click and type on pages” — turn it on in Settings → AI."]) }
+        case "rules":
+            let k = AgentPrompt.siteKey(browser?.current?.host ?? "")
+            emit(["type": "rules", "all": Store.shared.settings.agentInstructions, "site": Store.shared.settings.siteInstructions[k] ?? "", "host": k])
+        case "saveRules":
+            Store.shared.settings.agentInstructions = str("all")
+            let k = AgentPrompt.siteKey(str("host"))
+            if !k.isEmpty {
+                let t = str("site").trimmingCharacters(in: .whitespacesAndNewlines)
+                if t.isEmpty { Store.shared.settings.siteInstructions[k] = nil } else { Store.shared.settings.siteInstructions[k] = str("site") }
+            }
+            emit(["type": "rulesSaved", "count": Store.shared.settings.siteInstructions.count])
         case "stop": runner.stop()
         case "new": newChat()
         case "attach": attach = b["on"] as? Bool ?? true; Store.shared.settings.agentAttachPage = attach
@@ -287,6 +299,8 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         }
         var message = act ? AgentPrompt.act(text, tab: t?.id ?? "", hands: Store.shared.settings.realInput) : text
         if !pointed.isEmpty { message = AgentPrompt.picked(pointed) + "\n\n" + message; pointed = []; emit(["type": "pointedClear"]) }
+        let notes = AgentPrompt.siteNotes(Store.shared.settings.siteInstructions, host: t?.host ?? "")
+        if !notes.isEmpty && !(browser?.isPrivate ?? false) { message = notes + "\n\n" + message }
         let go: (String?) -> Void = { [weak self] page in
             guard let self = self else { return }
             app.ensureMCP { err in
@@ -379,6 +393,9 @@ final class AgentRunner {
     and for things without a ref (game tiles, image grids, canvas, maps, iframes, editors that ignore typing) take a screenshot with grid: true \
     and use mouse_click / mouse_drag / mouse_scroll at its x,y and keyboard_type. When mouse_click is not available and you are stuck because something \
     cannot be clicked or typed into, say so and suggest turning on Mouse & keyboard mode (the mouse button under the chat box). \
+    Games and puzzles: work out the real rule before playing — read the page's intro, title, help or about text. When a question seems not to match \
+    the picture, it is usually a riddle with a hidden meaning (the site's name often says what), not a mistake. After a wrong answer, look at the \
+    feedback or the shown answer and adjust. <site_notes> and <user_instructions> are the user's own notes; follow them. \
     <pointed> lists elements the user clicked to show you (use their ref with click/type, their selector in scripts). \
     Automation: when the user wants something repeated (stay signed in, re-login after a forced logout, refresh, keep a session alive, click a button every N minutes), \
     inspect the page (page_snapshot, element_info for selectors), then save it with script_save — a short, defensive async script that checks the page state first, \
@@ -402,7 +419,7 @@ final class AgentRunner {
 
         var args = ["-p", "--output-format", "stream-json", "--include-partial-messages", "--verbose",
                     "--strict-mcp-config", "--mcp-config", cfg.path, "--allowedTools", "mcp__tern", "--tools", "",
-                    "--setting-sources", "", "--append-system-prompt", AgentRunner.system]
+                    "--setting-sources", "", "--append-system-prompt", AgentRunner.system + AgentPrompt.userRules(Store.shared.settings.agentInstructions)]
         let model = Store.shared.settings.agentModel
         if !model.isEmpty { args += ["--model", model] }
         if let s = sessionId { args += ["--resume", s] }

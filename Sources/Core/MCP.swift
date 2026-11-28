@@ -3,7 +3,7 @@ import Network
 
 // MARK: - Tool catalog
 
-public enum ToolLevel: Int { case read = 0, control = 1, script = 2 }
+public enum ToolLevel: Int { case read = 0, control = 1, script = 2, input = 3 }   // input = "Mouse & keyboard" mode tools
 
 public struct ToolSpec {
     public let name: String
@@ -19,13 +19,17 @@ public struct MCPPolicy: Equatable {
     public var allowScript: Bool
     public var confirm: Bool
     public var client: String      // shown in the activity log ("Claude Code", "Agent")
-    public init(access: String, allowScript: Bool, confirm: Bool, client: String) { self.access = access; self.allowScript = allowScript; self.confirm = confirm; self.client = client }
+    public var realInput: Bool     // "Mouse & keyboard" mode is on
+    public init(access: String, allowScript: Bool, confirm: Bool, client: String, realInput: Bool = false) {
+        self.access = access; self.allowScript = allowScript; self.confirm = confirm; self.client = client; self.realInput = realInput
+    }
 
     public func allows(_ l: ToolLevel) -> Bool {
         switch l {
         case .read: return access == "read" || access == "control"
         case .control: return access == "control"
         case .script: return access == "control" && allowScript
+        case .input: return access == "control" && realInput
         }
     }
 }
@@ -36,6 +40,8 @@ public enum TernTools {
     static func str(_ d: String) -> [String: Any] { ["type": "string", "description": d] }
     static func int(_ d: String) -> [String: Any] { ["type": "integer", "description": d] }
     static func bool(_ d: String) -> [String: Any] { ["type": "boolean", "description": d] }
+    static let px: [String: Any] = ["type": "number", "description": "Pixels in the latest screenshot of this tab (from its top-left corner)"]
+    static let mods: [String: Any] = ["type": "array", "items": ["type": "string", "enum": ["Shift", "Control", "Alt", "Meta"]], "description": "Keys held down (Meta = ⌘)"]
 
     public static let all: [ToolSpec] = [
         ToolSpec(name: "tabs_list", level: .read, description: "List open tabs as `id* title — url` (* = active). Private windows are never listed.", properties: [:], required: []),
@@ -45,8 +51,8 @@ public enum TernTools {
                  properties: ["tab": tab, "viewport_only": bool("Only what is on screen (default false)"), "max_items": int("Default 120")], required: []),
         ToolSpec(name: "page_find", level: .read, description: "Find text on the page; returns short snippets with the nearest element ref.",
                  properties: ["tab": tab, "text": str("Text to look for (case-insensitive)")], required: ["text"]),
-        ToolSpec(name: "screenshot", level: .read, description: "JPEG screenshot of the visible part of a tab (or the full page), scaled down to save tokens.",
-                 properties: ["tab": tab, "full_page": bool("Whole scrolling page (default false)"), "max_width": int("Default 1000 px")], required: []),
+        ToolSpec(name: "screenshot", level: .read, description: "JPEG screenshot of the visible part of a tab (or the full page), scaled down to save tokens. In Mouse & keyboard mode, x,y pixels of the latest visible screenshot are what mouse_click / mouse_drag take.",
+                 properties: ["tab": tab, "full_page": bool("Whole scrolling page (default false)"), "max_width": int("Default 1000 px"), "grid": bool("Draw a labelled 100 px grid, to read off x,y for mouse_click")], required: []),
         ToolSpec(name: "history_search", level: .read, description: "Search browsing history; returns `title — url` lines.",
                  properties: ["query": str("Words in the title or URL"), "limit": int("Default 20")], required: ["query"]),
         ToolSpec(name: "favorites_list", level: .read, description: "The user's favorites (bookmarks) as an indented list.", properties: [:], required: []),
@@ -62,10 +68,20 @@ public enum TernTools {
                  properties: ["tab": tab, "ref": ref, "text": str("Text to type"), "submit": bool("Press Enter afterwards"), "append": bool("Keep the current value")], required: ["ref", "text"]),
         ToolSpec(name: "select_option", level: .control, description: "Choose an option in a <select> by value or visible label.",
                  properties: ["tab": tab, "ref": ref, "value": str("Option value or label")], required: ["ref", "value"]),
-        ToolSpec(name: "press_key", level: .control, description: "Press a key on the focused element or a ref (Enter, Escape, Tab, ArrowDown…).",
-                 properties: ["tab": tab, "key": str("Key name"), "ref": ref], required: ["key"]),
+        ToolSpec(name: "press_key", level: .control, description: "Press a key on the focused element or a ref (Enter, Escape, Tab, ArrowDown…). Combos like Shift+Tab or Meta+a work in Mouse & keyboard mode.",
+                 properties: ["tab": tab, "key": str("Key name or combo"), "ref": ref], required: ["key"]),
         ToolSpec(name: "scroll", level: .control, description: "Scroll the page: to top / bottom, to an element, or by pixels.",
                  properties: ["tab": tab, "to": str("top, bottom or an element ref"), "dy": int("Pixels to scroll down (negative = up)")], required: []),
+        ToolSpec(name: "mouse_click", level: .input, description: "Mouse & keyboard mode: a real mouse click at x,y of the latest screenshot — for things without a ref: images, game tiles, canvas, maps, content inside iframes. Take a screenshot first (grid: true helps). Returns what is under the pointer.",
+                 properties: ["tab": tab, "x": px, "y": px, "clicks": int("2 = double-click (default 1)"), "button": ["type": "string", "enum": ["left", "right"]], "modifiers": mods], required: ["x", "y"]),
+        ToolSpec(name: "mouse_move", level: .input, description: "Mouse & keyboard mode: move the pointer to x,y of the latest screenshot (hover menus, tooltips).",
+                 properties: ["tab": tab, "x": px, "y": px], required: ["x", "y"]),
+        ToolSpec(name: "mouse_drag", level: .input, description: "Mouse & keyboard mode: press at x,y, move to to_x,to_y and release (sliders, drawing, puzzles, map panning, reordering).",
+                 properties: ["tab": tab, "x": px, "y": px, "to_x": px, "to_y": px, "steps": int("Moves along the way (default 12)")], required: ["x", "y", "to_x", "to_y"]),
+        ToolSpec(name: "mouse_scroll", level: .input, description: "Mouse & keyboard mode: turn the scroll wheel with the pointer at x,y (scrolls the box under the pointer: lists, maps, iframes).",
+                 properties: ["tab": tab, "x": px, "y": px, "dy": int("Pixels down (negative = up), default 400"), "dx": int("Pixels right (negative = left)")], required: []),
+        ToolSpec(name: "keyboard_type", level: .input, description: "Mouse & keyboard mode: type text with real key presses into whatever has focus (after a mouse_click on a field, a game, an editor). \n presses Enter.",
+                 properties: ["tab": tab, "text": str("Text to type")], required: ["text"]),
         ToolSpec(name: "wait_for", level: .control, description: "Wait until text appears on the page (max 15 s), or just wait some milliseconds.",
                  properties: ["tab": tab, "text": str("Text to wait for"), "ms": int("Milliseconds (default 1000, max 15000)")], required: []),
         ToolSpec(name: "export_markdown", level: .control, description: "Save the tab as a .md file in the Downloads folder; returns the file path.",
@@ -124,7 +140,9 @@ public final class MCPDispatcher {
 
     static let instructions = """
     Tern is the user's web browser. Cheapest way to work: tabs_list → page_read (Markdown) to read, page_snapshot (e-refs) to act, then click / type with those refs. \
-    Use screenshot only when layout matters. Tab ids look like t3; refs like e12 (refs change after navigation — take a new snapshot).
+    Use screenshot only when layout matters. Tab ids look like t3; refs like e12 (refs change after navigation — take a new snapshot). \
+    When mouse_click is listed, Mouse & keyboard mode is on: click / type / press_key send real mouse and key events, and for things \
+    without a ref (images, canvas, games, iframes) take a screenshot and use mouse_click at its x,y.
     """
 
     public func handle(_ body: Data, policy: MCPPolicy, reply: @escaping (Int, Data?) -> Void) {
@@ -167,7 +185,8 @@ public final class MCPDispatcher {
         }
         guard let spec = TernTools.spec(name) else { return log(.error("Unknown tool: \(name)")) }
         guard policy.allows(spec.level) else {
-            let why = spec.level == .script ? "Running JavaScript is turned off in Tern → Settings → AI." : policy.access == "read" ? "Tern gives AI read-only access. Turn on \"Read & control\" in Tern → Settings → AI to let it act." : "AI access is off in Tern."
+            let why = spec.level == .script ? "Running JavaScript is turned off in Tern → Settings → AI." :
+                spec.level == .input && policy.access == "control" ? "Mouse & keyboard mode is off. Ask the user to turn it on with the mouse button in Tern's agent panel (or Settings → AI)." : policy.access == "read" ? "Tern gives AI read-only access. Turn on \"Read & control\" in Tern → Settings → AI to let it act." : "AI access is off in Tern."
             return log(.error(why), denied: true)
         }
         for r in spec.required where args[r] == nil { return log(.error("Missing argument: \(r)")) }

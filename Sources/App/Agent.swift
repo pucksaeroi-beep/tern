@@ -38,6 +38,7 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         runner.events = { [weak self] e in self?.track(e); self?.emit(e) }
         runner.onModel = { [weak self] m in self?.noteModel(m) }
         NotificationCenter.default.addObserver(self, selector: #selector(sendScripts), name: .ternScripts, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged), name: .ternSettings, object: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -92,12 +93,17 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         switch str("type") {
         case "ready":
             ready = true
-            emit(["type": "status", "claude": Shell.claudeBinary() ?? "", "model": Store.shared.settings.agentModel, "canAct": Store.shared.settings.agentCanAct, "keeps": keeps])
+            emit(["type": "status", "claude": Shell.claudeBinary() ?? "", "model": Store.shared.settings.agentModel, "canAct": Store.shared.settings.agentCanAct, "keeps": keeps, "hands": Store.shared.settings.realInput])
             sendModels()
             queued.forEach(emit); queued = []
             tabChanged()
             sendScripts()
         case "send": send(str("text"), act: b["act"] as? Bool ?? false)
+        case "hands":
+            let on = b["on"] as? Bool ?? false
+            Store.shared.settings.realInput = on
+            emit(["type": "hands", "on": on, "announce": true])
+            if on && !Store.shared.settings.agentCanAct { emit(["type": "error", "message": "Mouse & keyboard mode needs “Agent may click and type on pages” — turn it on in Settings → AI."]) }
         case "stop": runner.stop()
         case "new": newChat()
         case "attach": attach = b["on"] as? Bool ?? true; Store.shared.settings.agentAttachPage = attach
@@ -261,6 +267,8 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         emit(["type": "pointed", "element": e])
     }
 
+    @objc private func settingsChanged() { if ready { emit(["type": "hands", "on": Store.shared.settings.realInput]) } }
+
     @objc private func sendScripts() {
         let host = browser?.current?.host ?? ""
         emit(["type": "scripts", "items": Scripts.shared.payload(), "host": host])
@@ -277,7 +285,7 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         if act && !Store.shared.settings.agentCanAct {
             return emit(["type": "error", "message": "The agent may not click or type on pages. Turn on “Agent may click and type on pages” in Settings → AI."])
         }
-        var message = act ? AgentPrompt.act(text, tab: t?.id ?? "") : text
+        var message = act ? AgentPrompt.act(text, tab: t?.id ?? "", hands: Store.shared.settings.realInput) : text
         if !pointed.isEmpty { message = AgentPrompt.picked(pointed) + "\n\n" + message; pointed = []; emit(["type": "pointedClear"]) }
         let go: (String?) -> Void = { [weak self] page in
             guard let self = self else { return }
@@ -367,6 +375,10 @@ final class AgentRunner {
     Answer about that page. Be concise; use Markdown (short paragraphs, lists, tables when useful). Reply in the language the user writes in. \
     You can use the `tern` tools: page_read (more of a long page via offset), page_snapshot (interactive elements with e-refs), click / type / select_option / press_key / scroll / navigate / tab_open, screenshot (only when layout matters). \
     Act on the page only when the user asks you to do something, or sends a <task mode="browser">: then do it on the site yourself and report the result. \
+    Mouse & keyboard mode: when the mouse_click tool is available, the user turned it on — click / type / press_key then send real mouse and key events, \
+    and for things without a ref (game tiles, image grids, canvas, maps, iframes, editors that ignore typing) take a screenshot with grid: true \
+    and use mouse_click / mouse_drag / mouse_scroll at its x,y and keyboard_type. When mouse_click is not available and you are stuck because something \
+    cannot be clicked or typed into, say so and suggest turning on Mouse & keyboard mode (the mouse button under the chat box). \
     <pointed> lists elements the user clicked to show you (use their ref with click/type, their selector in scripts). \
     Automation: when the user wants something repeated (stay signed in, re-login after a forced logout, refresh, keep a session alive, click a button every N minutes), \
     inspect the page (page_snapshot, element_info for selectors), then save it with script_save — a short, defensive async script that checks the page state first, \

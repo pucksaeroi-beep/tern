@@ -106,14 +106,21 @@ public struct ModelStatus: Codable, Equatable {
 
 public enum AgentPrompt {
     /// "Do it on this page": turn a short instruction into a task the agent carries out in the tab.
-    public static func act(_ text: String, tab: String) -> String {
+    public static func act(_ text: String, tab: String, hands: Bool = false) -> String {
+        let mouse = !hands ? "" : """
+
+        Mouse & keyboard mode is on: click / type / press_key use real mouse and key events. For things page_snapshot has no ref for, \
+        or when a click or typing has no effect (games, image grids, canvas, maps, rich editors, iframes), take a screenshot (grid: true) \
+        and use mouse_click / mouse_drag / mouse_scroll at its x,y, and keyboard_type for keys. Check with another screenshot.
+
         """
+        return """
         <task mode="browser">
         Do this in the browser, using tab \(tab) (the page I'm on) — don't answer from memory. \
         Use the site itself: its search box, filters, menus and links (page_snapshot → click / type → page_read). \
         Open new tabs only if this site can't do it. When you have the answer, stop and report it concisely, \
         with links to what you found and a table if there are several items.
-
+        \(mouse)
         \(text)
         </task>
         """

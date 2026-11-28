@@ -21,6 +21,8 @@
   .ctx .tt small { color: var(--muted); }
   .pill { border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; font-size: 11.5px; cursor: pointer; background: none; color: var(--muted); white-space: nowrap; }
   .pill.on { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+  .pill.hands, #hands.on { background: rgba(240, 130, 40, .16); color: #d86a12; }
+  @media (prefers-color-scheme: dark) { .pill.hands, #hands.on { color: #ffa04d; } }
   #log { flex: 1; overflow-y: auto; padding: 8px 12px 12px; display: flex; flex-direction: column; gap: 12px; }
   .u { align-self: flex-end; max-width: 86%; background: var(--accent); color: #fff; padding: 8px 12px; border-radius: 14px 14px 4px 14px; white-space: pre-wrap; word-break: break-word; }
   .u.act { background: linear-gradient(135deg, #1aa39a, #1688c9); }
@@ -137,7 +139,7 @@
   <button class="ib" id="new" title="New chat"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
   <button class="ib" id="close" title="Close (⇧⌘A)"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
 </header>
-<div class="ctx" id="ctx"><span class="tt" id="ctxt">—</span><button class="pill on" id="attach" title="Send the page text with your next message">Page attached</button></div>
+<div class="ctx" id="ctx"><span class="tt" id="ctxt">—</span><button class="pill on hands" id="handsPill" title="Mouse &amp; keyboard mode is on: the AI clicks, drags and types like a person. Click to turn off." hidden>🖱 Mouse &amp; keyboard ✕</button><button class="pill on" id="attach" title="Send the page text with your next message">Page attached</button></div>
 <div id="log"></div>
 <footer>
   <div class="box" id="box">
@@ -148,6 +150,7 @@
         <button id="mAsk" class="on">Ask</button><button id="mDo" class="d">Do on page</button>
       </div>
       <button class="ib sm" id="pick" title="Point at something on the page — click an element to show it to the AI"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg></button>
+      <button class="ib sm" id="hands" title="Mouse &amp; keyboard mode — off. Turn on when the AI gets stuck: it then clicks at what it sees on screenshots, drags and types with real key presses (games, image grids, canvas, rich editors, iframes)."><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 7v4"/></svg></button>
       <select id="model" title="Model"></select>
       <span class="grow hint" id="hint"></span>
       <button class="send" id="send" title="Send (Enter)" disabled></button>
@@ -273,6 +276,16 @@ send.onclick = () => submit(false);
 $('mAsk').onclick = () => { setMode('ask'); input.focus(); };
 $('mDo').onclick = () => { setMode('do'); input.focus(); };
 setMode(store.get('mode') === 'do' ? 'do' : 'ask');
+$('handsPill').onclick = () => post({ type: 'hands', on: false });
+$('hands').onclick = () => post({ type: 'hands', on: !$('hands').classList.contains('on') });
+function showHands(on, announce) {
+  const b = $('hands');
+  b.classList.toggle('on', on);
+  $('handsPill').hidden = !on;
+  b.title = on ? 'Mouse & keyboard mode — on. The AI clicks at what it sees on screenshots, drags and types with real key presses. Click to turn off.'
+               : 'Mouse & keyboard mode — off. Turn on when the AI gets stuck: it then clicks at what it sees on screenshots, drags and types with real key presses (games, image grids, canvas, rich editors, iframes).';
+  if (announce && !busy) { $('hint').textContent = on ? 'Mouse & keyboard on' : 'Mouse & keyboard off'; clearTimeout(showHands.t); showHands.t = setTimeout(() => { if (/^Mouse & keyboard/.test($('hint').textContent)) $('hint').textContent = ''; }, 2500); }
+}
 $('pick').onclick = () => post({ type: 'pick', on: !$('pick').classList.contains('on') });
 $('new').onclick = () => { post({ type: 'new' }); hello(); cur = null; $('hint').textContent = ''; clearPointed(); closeSheets(); };
 $('close').onclick = () => post({ type: 'close' });
@@ -392,7 +405,7 @@ window.agent = {
   event(e) {
     switch (e.type) {
       case 'status':
-        selected = e.model || ''; keeps = e.keeps !== false;
+        selected = e.model || ''; keeps = e.keeps !== false; showHands(!!e.hands, false);
         if (!e.claude) { hideHello(); const d = document.createElement('div'); d.className = 'err'; d.innerHTML = 'Claude Code is not installed. Install it from <a href="https://claude.com/claude-code">claude.com/claude-code</a>, then run <code>claude</code> once in Terminal to sign in.'; log.appendChild(d); }
         break;
       case 'models': models = e.models || []; selected = e.selected || ''; checking = !!e.checking; renderModels(); break;
@@ -407,6 +420,7 @@ window.agent = {
       }
       case 'focus': input.focus(); break;
       case 'user': bubble(e.text, e.act); setBusy(true); break;
+      case 'hands': showHands(!!e.on, e.announce); break;
       case 'reading': $('hint').textContent = 'Reading the page…'; break;
       case 'start': $('hint').textContent = ''; startAnswer(); setBusy(true); break;
       case 'model': curModel = e.model; break;

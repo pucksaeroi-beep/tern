@@ -8,6 +8,9 @@ final class Automation: MCPHost {
     private(set) var activity: [ActivityEntry] = []
     private var mdCache: [String: (url: String, full: Bool, text: String)] = [:]
     private var trustUntil: [String: Date] = [:]
+    /// Web-view points per pixel of the latest visible screenshot of each tab, so mouse_* x,y match what the model saw.
+    private var shotScale: [String: CGFloat] = [:]
+    private var hands: Bool { Store.shared.settings.realInput }
 
     init(app: AppDelegate) { self.app = app }
 
@@ -20,7 +23,8 @@ final class Automation: MCPHost {
     func confirmTool(_ name: String, args: [String: Any], client: String, done: @escaping (Bool) -> Void) {
         if let u = trustUntil[client], u > Date() { return done(true) }
         let t = tab(args)
-        let what = ([args["url"], args["ref"], args["text"], args["key"], args["action"]].compactMap { $0 as? String }).map { "“\($0.prefix(80))”" }.joined(separator: " ")
+        var what = ([args["url"], args["ref"], args["text"], args["key"], args["action"]].compactMap { $0 as? String }).map { "“\($0.prefix(80))”" }.joined(separator: " ")
+        if let x = args["x"], let y = args["y"] { what += (what.isEmpty ? "" : " ") + "at \(x),\(y) of the last screenshot" }
         let a = NSAlert()
         a.messageText = "\(client) wants to use \(name)"
         a.informativeText = "\(what)\(t.map { "\non \($0.displayTitle) — \($0.host)" } ?? "")"
@@ -41,6 +45,8 @@ final class Automation: MCPHost {
         }
         return app.frontBrowser(includePrivate: false)?.current
     }
+
+    private func clamp(_ v: Int, _ lo: Int, _ hi: Int) -> Int { min(hi, max(lo, v)) }
 
     private func line(_ t: Tab) -> String { "\(t.displayTitle) — \(t.url?.absoluteString ?? "")" }
 
@@ -66,6 +72,46 @@ final class Automation: MCPHost {
                 }
             }
         }
+        /// Real input needs the tab on screen, as a person would: bring it to the front and wait until it has loaded.
+        func shown(_ t: Tab, _ f: @escaping (WKWebView) -> Void) {
+            let wasShown = t.owner?.current === t && t.webView?.window != nil
+            if !wasShown { t.owner?.reveal(t) }
+            let wv = t.ensureWebView()
+            t.whenLoaded(timeout: 15) { _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + (wasShown ? 0 : 0.35)) {
+                    guard wv.window != nil else { return done(.error("Tab \(t.id) is not on screen — call tab_select first.")) }
+                    f(wv)
+                }
+            }
+        }
+        /// Screenshot pixels → web-view points.
+        func point(_ t: Tab, _ xk: String, _ yk: String) -> CGPoint? {
+            guard let x = num(xk), let y = num(yk) else { return nil }
+            let k = shotScale[t.id] ?? 1
+            return CGPoint(x: x * Double(k), y: y * Double(k))
+        }
+        /// What is under a point (in web-view points), as the page sees it.
+        func under(_ t: Tab, _ wv: WKWebView, _ p: CGPoint, _ ok: @escaping (String) -> Void) {
+            wv.evaluateJavaScript("[innerWidth, innerHeight]") { v, _ in
+                let a = v as? [Double] ?? []
+                let k = a.first.map { $0 / Double(max(1, wv.bounds.width)) } ?? 1
+                if p.x < 0 || p.y < 0 || p.x > wv.bounds.width || p.y > wv.bounds.height { return ok("outside the visible page") }
+                t.js("at", ["x": Double(p.x) * k, "y": Double(p.y) * k]) { r in ok((try? r.get() as? String) ?? "the page") }
+            }
+        }
+        /// An element's centre (from page_snapshot ref or link text) in web-view points; scrolls it into view first.
+        func centre(_ t: Tab, _ wv: WKWebView, _ ok: @escaping (CGPoint, [String: Any]) -> Void) {
+            t.js("rectOf", ["ref": args["ref"] as? String ?? "", "text": args["text"] as? String ?? ""]) { r in
+                switch r {
+                case .failure(let e): done(.error(e.localizedDescription))
+                case .success(let v):
+                    let d = v as? [String: Any] ?? [:]
+                    let k = Double(wv.bounds.width) / max(1, d["vw"] as? Double ?? Double(wv.bounds.width))
+                    ok(CGPoint(x: (d["x"] as? Double ?? 0) * k, y: (d["y"] as? Double ?? 0) * k), d)
+                }
+            }
+        }
+        let num = { (k: String) -> Double? in (args[k] as? Double) ?? (args[k] as? Int).map { Double($0) } ?? (args[k] as? String).flatMap { Double($0) } }
         let n = { (k: String) -> Int? in (args[k] as? Int) ?? (args[k] as? Double).map { Int($0) } ?? (args[k] as? String).flatMap { Int($0) } }
         let b = { (k: String) -> Bool in (args[k] as? Bool) ?? ((args[k] as? String) == "true") }
 
@@ -112,9 +158,15 @@ final class Automation: MCPHost {
                 let maxW = min(1600, max(320, n("max_width") ?? 1000))
                 let finish: (CGImage?) -> Void = { img in
                     guard let img = img else { return done(.error("Could not capture the tab.")) }
-                    let s = Snap.scaled(img, maxWidth: maxW)
+                    var s = Snap.scaled(img, maxWidth: maxW)
+                    var note = "\(t.id) \(s.width)×\(s.height) — \(self.line(t))"
+                    if !b("full_page"), let wv = t.webView, s.width > 0 {
+                        self.shotScale[t.id] = wv.bounds.width / CGFloat(s.width)
+                        if self.hands { note += "\nMouse & keyboard mode: mouse_click x,y = pixels in this image." }
+                    }
+                    if b("grid") { s = Snap.grid(s) }
                     guard let d = Snap.jpeg(s, quality: 0.6) else { return done(.error("Could not encode the image.")) }
-                    var r = ToolResult.image(d.base64EncodedString(), mime: "image/jpeg", note: "\(t.id) \(s.width)×\(s.height) — \(self.line(t))"); r.target = t.host; done(r)
+                    var r = ToolResult.image(d.base64EncodedString(), mime: "image/jpeg", note: note); r.target = t.host; done(r)
                 }
                 t.whenLoaded(timeout: 15) { _ in
                     if b("full_page") { Snap.fullPage(t, maxPoints: 12000, done: finish) }
@@ -167,12 +219,37 @@ final class Automation: MCPHost {
             needTab { t in
                 guard args["ref"] != nil || args["text"] != nil else { return done(.error("Give ref or text")) }
                 let before = t.url
+                if self.hands {
+                    return shown(t) { wv in centre(t, wv) { p, d in
+                        NativeInput.click(wv, at: p) {
+                            let c = (d["covered"] as? String).flatMap { $0.isEmpty ? nil : " — it was covered by \($0), which got the click" } ?? ""
+                            settle(t, "clicked \(d["ref"] ?? "") \(d["what"] ?? "") with the mouse\(c)", before: before)
+                        }
+                    } }
+                }
                 js(t, "click", ["ref": args["ref"] as? String ?? "", "text": args["text"] as? String ?? ""]) { v in settle(t, (v as? String) ?? "clicked", before: before) }
             }
 
         case "type":
             needTab { t in
                 let before = t.url
+                if self.hands {
+                    let text = args["text"] as? String ?? "", ref = args["ref"] as? String ?? ""
+                    return shown(t) { wv in centre(t, wv) { p, _ in
+                        NativeInput.click(wv, at: p) {
+                            js(t, "prepareType", ["ref": ref, "append": b("append")]) { v in
+                                let wasEmpty = (v as? [String: Any])?["empty"] as? Bool ?? true
+                                let after: () -> Void = {
+                                    let msg = "typed into \(ref) with the keyboard"
+                                    if b("submit") { NativeInput.press(wv, "Enter") { _ in settle(t, msg + " and pressed Enter", before: before) } }
+                                    else { done(.text(msg)) }
+                                }
+                                if text.isEmpty && !b("append") && !wasEmpty { NativeInput.press(wv, "Backspace") { _ in after() } }
+                                else { NativeInput.type(wv, text, done: after) }
+                            }
+                        }
+                    } }
+                }
                 js(t, "type", ["ref": args["ref"] as? String ?? "", "text": args["text"] as? String ?? "", "submit": b("submit"), "append": b("append")]) { v in
                     if b("submit") { settle(t, (v as? String) ?? "typed", before: before) } else { done(.text((v as? String) ?? "typed")) }
                 }
@@ -184,11 +261,61 @@ final class Automation: MCPHost {
         case "press_key":
             needTab { t in
                 let before = t.url
+                if self.hands {
+                    let key = args["key"] as? String ?? "Enter"
+                    return shown(t) { wv in
+                        let go = { NativeInput.press(wv, key) { ok in ok ? settle(t, "pressed \(key)", before: before) : done(.error("Unknown key \(key) — use names like Enter, Tab, Escape, ArrowDown, a, Shift+Tab")) } }
+                        if let r = args["ref"] as? String, !r.isEmpty { js(t, "prepareType", ["ref": r, "append": true]) { _ in go() } } else { go() }
+                    }
+                }
                 js(t, "press", ["key": args["key"] as? String ?? "Enter", "ref": args["ref"] as? String ?? ""]) { v in settle(t, (v as? String) ?? "pressed", before: before) }
             }
 
         case "scroll":
             needTab { t in js(t, "scroll", ["to": args["to"] as? String ?? "", "dy": n("dy") ?? 0]) { v in done(.text((v as? String) ?? "scrolled")) } }
+
+        case "mouse_click", "mouse_move":
+            needTab { t in
+                guard let p = point(t, "x", "y") else { return done(.error("Give x and y")) }
+                let before = t.url
+                shown(t) { wv in under(t, wv, p) { what in
+                    if name == "mouse_move" { return NativeInput.move(wv, to: p) { done(.text("pointer over \(what)")) } }
+                    let count = self.clamp(n("clicks") ?? 1, 1, 3), right = (args["button"] as? String) == "right"
+                    let mods = NativeInput.mods(args["modifiers"] as? [String] ?? [])
+                    NativeInput.click(wv, at: p, count: count, right: right, mods: mods) {
+                        settle(t, "\(right ? "right-" : count == 2 ? "double-" : "")clicked at \(Int(num("x") ?? 0)),\(Int(num("y") ?? 0)) on \(what)", before: before)
+                    }
+                } }
+            }
+
+        case "mouse_drag":
+            needTab { t in
+                guard let a = point(t, "x", "y"), let z = point(t, "to_x", "to_y") else { return done(.error("Give x, y, to_x and to_y")) }
+                let before = t.url
+                shown(t) { wv in under(t, wv, a) { what in
+                    NativeInput.drag(wv, from: a, to: z, steps: n("steps") ?? 12) { settle(t, "dragged \(what) to \(Int(num("to_x") ?? 0)),\(Int(num("to_y") ?? 0))", before: before) }
+                } }
+            }
+
+        case "mouse_scroll":
+            needTab { t in
+                shown(t) { wv in
+                    let p = point(t, "x", "y") ?? CGPoint(x: wv.bounds.midX, y: wv.bounds.midY)
+                    let dy = n("dy") ?? (args["dx"] == nil ? 400 : 0), dx = n("dx") ?? 0
+                    NativeInput.scroll(wv, at: p, dx: dx, dy: dy) {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                            js(t, "scroll", ["to": "", "dy": 0, "report": true]) { v in done(.text("scrolled at \(Int(p.x / (self.shotScale[t.id] ?? 1))),\(Int(p.y / (self.shotScale[t.id] ?? 1))) — page \((v as? String) ?? "")")) }
+                        }
+                    }
+                }
+            }
+
+        case "keyboard_type":
+            needTab { t in
+                let before = t.url
+                let text = args["text"] as? String ?? ""
+                shown(t) { wv in NativeInput.type(wv, text) { text.contains("\n") ? settle(t, "typed \(text.count) characters", before: before) : done(.text("typed \(text.count) characters")) } }
+            }
 
         case "wait_for":
             needTab { t in js(t, "waitFor", ["text": args["text"] as? String ?? "", "ms": n("ms") ?? 0]) { v in done(.text((v as? String) ?? "ok")) } }

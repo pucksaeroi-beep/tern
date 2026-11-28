@@ -3,7 +3,7 @@ import WebKit
 
 /// TERN_SCRIPT=steps.json runs scripted steps (for screenshots and smoke tests), then quits.
 /// Steps: {"size":[w,h]} {"open":url} {"newtab":url} {"select":n} {"wait":ms} {"load":true} {"do":action} {"eval":js}
-///        {"theme":"light|dark"} {"type":text} {"shot":path,"window":"browser|wallet|settings|auth"} {"log":js}
+///        {"theme":"light|dark"} {"type":text} {"tool":name,"args":{…},"save":jpg} {"shot":path,"window":"browser|wallet|settings|auth"} {"log":js}
 final class ScriptRunner {
     unowned let app: AppDelegate
     let steps: [[String: Any]]
@@ -43,6 +43,14 @@ final class ScriptRunner {
         }
         if let js = s["log"] as? String {
             w?.current?.webView?.callAsyncJavaScript(js, arguments: [:], in: nil, in: Web.shared.world) { r in print("log →", (try? r.get()).flatMap { $0 } ?? "\(r)"); go() }; return
+        }
+        if let name = s["tool"] as? String {
+            app.automation.callTool(name, args: s["args"] as? [String: Any] ?? [:]) { r in
+                print("tool \(name) →", r.isError ? "ERROR " : "", r.text.replacingOccurrences(of: "\n", with: " ⏎ ").prefix(600))
+                if let p = s["save"] as? String, let d = r.content.first(where: { $0["type"] as? String == "image" })?["data"] as? String, let data = Data(base64Encoded: d) { try? data.write(to: URL(fileURLWithPath: p)) }
+                go()
+            }
+            return
         }
         if let a = s["do"] as? String { act(a, s); return DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.next() } }
         if let p = s["shot"] as? String {

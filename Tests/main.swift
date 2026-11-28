@@ -230,6 +230,13 @@ test("MCP over HTTP: auth, tool levels, confirmation") {
     policy = MCPPolicy(access: "control", allowScript: false, confirm: true, client: "test")
     names = (((rpc("tools/list", [:]).1?["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
     check(names.contains("click") && !names.contains("run_js"), "control tools, no script")
+    check(!names.contains("mouse_click"), "mouse tools hidden until Mouse & keyboard mode is on")
+    let off = rpc("tools/call", ["name": "mouse_click", "arguments": ["x": 10, "y": 10]]).1?["result"] as? [String: Any]
+    check(((off?["content"] as? [[String: Any]])?.first?["text"] as? String)?.contains("Mouse & keyboard mode is off") == true, "mouse tool explains how to turn the mode on")
+    policy.realInput = true
+    names = (((rpc("tools/list", [:]).1?["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
+    check(["mouse_click", "mouse_drag", "mouse_scroll", "mouse_move", "keyboard_type"].allSatisfy(names.contains), "mouse & keyboard tools listed when on")
+    policy.realInput = false
     host.confirmAnswer = false
     let declined = rpc("tools/call", ["name": "click", "arguments": ["ref": "e1"]]).1?["result"] as? [String: Any]
     eq(declined?["isError"] as? Bool, true); eq(host.asked, 1); eq(host.calls, ["tabs_list"])
@@ -264,6 +271,7 @@ test("agent chat export, model names, prompts") {
     eq(ModelName.pretty("claude-haiku-5-5"), "Haiku 5.5")
     eq(ModelName.pretty("bogus"), "Bogus")
     check(AgentPrompt.act("find embeddings", tab: "t3").contains("tab t3") && AgentPrompt.act("x", tab: "t3").contains("<task mode=\"browser\">"), "act prompt")
+    check(AgentPrompt.act("x", tab: "t1", hands: true).contains("mouse_click") && !AgentPrompt.act("x", tab: "t1").contains("mouse_click"), "act prompt mentions mouse tools only in Mouse & keyboard mode")
     let p = AgentPrompt.picked([["ref": "e4", "role": "button", "selector": "#login", "text": "Sign in", "html": "<button id=\"login\">"]])
     check(p.contains("ref=\"e4\"") && p.contains("selector=\"#login\"") && p.contains(">Sign in"), "picked element prompt")
     eq(AgentPrompt.picked([]), "")

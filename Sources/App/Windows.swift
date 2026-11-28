@@ -181,6 +181,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             row("", [cmdField]),
             row("Agent panel:", [claudeStatus]),
             row("Model:", [popup(models, s.agentModel, self, #selector(setModel(_:))), check("Agent may click and type on pages", s.agentCanAct, self, #selector(setAgentAct(_:)))]),
+            row("", [check("Mouse & keyboard mode — real clicks at screenshot positions and real key presses (also for AI clients)", s.realInput, self, #selector(setRealInput(_:)))]),
             row("Recent AI activity:", [sc]),
         ])
         return g
@@ -270,6 +271,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     }
     @objc func setModel(_ p: NSPopUpButton) { s.agentModel = val(p) }
     @objc func setAgentAct(_ b: NSButton) { s.agentCanAct = b.state == .on }
+    @objc func setRealInput(_ b: NSButton) { s.realInput = b.state == .on }
     @objc func setFps(_ p: NSPopUpButton) { s.recordFps = Int(val(p)) ?? 30 }
     @objc func setClicks(_ b: NSButton) { s.recordShowClicks = b.state == .on }
     @objc func setMic(_ b: NSButton) { s.recordMic = b.state == .on }

@@ -207,10 +207,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self = self else { return nil }
             let s = Store.shared.settings
             if token == self.agentToken {
-                return MCPPolicy(access: s.agentCanAct ? "control" : "read", allowScript: s.mcp.allowScript, confirm: s.mcp.confirmActions, client: "Agent")
+                return MCPPolicy(access: s.agentCanAct ? "control" : "read", allowScript: s.mcp.allowScript, confirm: s.mcp.confirmActions, client: "Agent", realInput: s.realInput)
             }
             if s.mcp.enabled && token == s.mcp.token && s.mcp.access != "off" {
-                return MCPPolicy(access: s.mcp.access, allowScript: s.mcp.allowScript, confirm: s.mcp.confirmActions, client: "AI client")
+                return MCPPolicy(access: s.mcp.access, allowScript: s.mcp.allowScript, confirm: s.mcp.confirmActions, client: "AI client", realInput: s.realInput)
             }
             return nil
         }

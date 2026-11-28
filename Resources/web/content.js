@@ -163,8 +163,34 @@
   };
   const inView = (el) => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth; };
 
+  // Things a person would see as clickable but that have no role: game tiles, image grids, cards with a click handler.
+  const EXTRA = '[onclick], [tabindex]:not([tabindex="-1"]), canvas, iframe, video';
+  const pointer = (el) => { try { return getComputedStyle(el).cursor === 'pointer'; } catch (e) { return false; } };
+  const extraClickable = (el, budget) => {
+    if (el.matches(EXTRA)) return !el.parentElement?.closest(INTERACTIVE);
+    if (budget.n-- <= 0 || !pointer(el)) return false;
+    // only the outermost pointer element, and not inside a link or button
+    return !(el.parentElement && pointer(el.parentElement)) && !el.parentElement?.closest(INTERACTIVE);
+  };
+  const looks = (el) => {
+    const t = el.tagName;
+    if (t === 'CANVAS' || t === 'VIDEO') { const r = el.getBoundingClientRect(); return `${Math.round(r.width)}×${Math.round(r.height)}`; }
+    if (t === 'IFRAME') return el.title || el.name || (el.src ? shortHrefOf(el.src) : '');
+    const l = labelOf(el); if (clean(l)) return l;
+    const img = t === 'IMG' ? el : el.querySelector('img, svg title');
+    if (img?.tagName === 'IMG') return img.alt || 'image ' + (img.currentSrc || img.src || '').split('/').pop().split('?')[0].slice(0, 40);
+    const bg = getComputedStyle(el).backgroundImage;
+    if (bg && bg !== 'none') return 'image ' + (bg.match(/url\("?([^")]*)/)?.[1] || '').split('/').pop().slice(0, 40);
+    return '';
+  };
+  const shortHrefOf = (h) => { try { const u = new URL(h, location.href); return u.host + u.pathname; } catch (e) { return ''; } };
+
   function snapshot({ viewportOnly = false, maxItems = 120 } = {}) {
-    const els = [...document.querySelectorAll(INTERACTIVE + ', h1, h2, h3')];
+    const budget = { n: 6000 };
+    const els = [];
+    for (const el of document.body ? document.body.querySelectorAll('*') : []) {
+      if (el.matches(INTERACTIVE) || /^H[123]$/.test(el.tagName) || extraClickable(el, budget)) els.push(el);
+    }
     const lines = [];
     let more = 0, offscreen = 0;
     for (const el of els) {
@@ -175,8 +201,10 @@
       if (lines.length >= maxItems) { more++; continue; }
       const t = el.tagName;
       if (/^H[123]$/.test(t)) { const tx = clean(el.innerText, 90); if (tx) lines.push('#'.repeat(+t[1]) + ' ' + tx); continue; }
-      const role = roleOf(el);
-      let s = `${refOf(el)} ${role} "${clean(labelOf(el), 70)}"`;
+      const extra = !el.matches(INTERACTIVE);
+      const role = extra ? ({ CANVAS: 'canvas', IFRAME: 'iframe', VIDEO: 'video', IMG: 'image' }[el.tagName] || el.getAttribute('role') || 'clickable') : roleOf(el);
+      let s = `${refOf(el)} ${role} "${clean(extra ? looks(el) : labelOf(el), 70)}"`;
+      if (role === 'canvas' || role === 'iframe') s += ' (inside: screenshot + mouse_click)';
       if (role === 'link') { const h = shortHref(el); if (h) s += ' → ' + h; }
       else if (role === 'checkbox' || role === 'radio' || role === 'switch') s += (el.checked || el.getAttribute('aria-checked') === 'true') ? ' [x]' : ' [ ]';
       else if (role === 'select') s += ` = "${clean(el.selectedOptions?.[0]?.text, 40)}"`;
@@ -251,6 +279,38 @@
     return `typed into ${ref}${submit ? ' and pressed Enter' : ''}`;
   }
 
+  // For real mouse / key events (Mouse & keyboard mode): where an element is, and what is under a point.
+  function rectOf({ ref, text }) {
+    const el = ref ? byRef(ref) : findClickable(text || '');
+    if (!el) throw new Error(`Nothing clickable with text "${text}"`);
+    let r = el.getBoundingClientRect();
+    if (r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) { el.scrollIntoView({ block: 'center', inline: 'center' }); r = el.getBoundingClientRect(); }
+    const cx = Math.min(Math.max(r.left + r.width / 2, 1), innerWidth - 1), cy = Math.min(Math.max(r.top + r.height / 2, 1), innerHeight - 1);
+    const top = document.elementFromPoint(cx, cy);
+    const covered = top && top !== el && !el.contains(top) && !top.contains(el) ? `${roleOf(top)} "${clean(labelOf(top) || looks(top), 40)}"` : '';
+    return { x: cx, y: cy, vw: innerWidth, ref: refOf(el), what: `${roleOf(el)} "${clean(labelOf(el) || looks(el), 60)}"`, covered };
+  }
+  function at({ x, y }) {
+    const el = document.elementFromPoint(x, y);
+    if (!el) return 'nothing (outside the page)';
+    if (el.tagName === 'IFRAME') return `iframe "${clean(looks(el), 50)}"`;
+    const host = el.closest(INTERACTIVE) || el;
+    if (host === document.body || host === document.documentElement) return 'the page background';
+    return `${refOf(host)} ${host.matches(INTERACTIVE) ? roleOf(host) : host.tagName.toLowerCase()} "${clean(labelOf(host) || looks(host), 60)}"`;
+  }
+  /// Before real typing: focus the field and select what is in it, so the keys replace it (or put the caret at the end to append).
+  function prepareType({ ref, append }) {
+    const el = byRef(ref);
+    el.scrollIntoView({ block: 'center' });
+    el.focus();
+    if (el.isContentEditable) {
+      const r = document.createRange(); r.selectNodeContents(el); if (append) r.collapse(false);
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    } else if (typeof el.select === 'function' && !append) { el.select(); }
+    else if ('value' in el && typeof el.setSelectionRange === 'function') { try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) {} }
+    return { empty: !(el.isContentEditable ? el.textContent : el.value) };
+  }
+
   function select({ ref, value }) {
     const el = byRef(ref);
     if (el.tagName !== 'SELECT') throw new Error(`${ref} is not a <select>`);
@@ -261,8 +321,9 @@
     return `selected "${opt.text.trim()}"`;
   }
 
-  function scroll({ to, dy }) {
-    if (to === 'top') scrollTo(0, 0);
+  function scroll({ to, dy, report }) {
+    if (report) { /* only say where the page is */ }
+    else if (to === 'top') scrollTo(0, 0);
     else if (to === 'bottom') scrollTo(0, document.documentElement.scrollHeight);
     else if (to) byRef(to).scrollIntoView({ block: 'center' });
     else scrollBy(0, dy || innerHeight * 0.8);
@@ -479,5 +540,5 @@
     return t;
   }
 
-  window.__tern = { pick, elementInfo, kit, fill, fillOTP, snapshot, find, click, type, select, press, scroll, waitFor, markdown, pageMetrics, hideFixed, prepareCapture, scan };
+  window.__tern = { pick, elementInfo, kit, fill, fillOTP, rectOf, at, prepareType, snapshot, find, click, type, select, press, scroll, waitFor, markdown, pageMetrics, hideFixed, prepareCapture, scan };
 })();

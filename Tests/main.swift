@@ -76,6 +76,8 @@ test("chrome layout: thin margins, hover-expanded tabs float over the page") {
     eq(ChromeLayout.reserved(collapsed: false, width: 240), 240)
     eq(ChromeLayout.shown(collapsed: true, peeking: true, width: 240), 240)
     eq(ChromeLayout.shown(collapsed: true, peeking: false, width: 240), ChromeLayout.railWidth)
+    eq(ChromeLayout.tabListHeight(rows: 3, rowHeight: 39, available: 600), 119)
+    eq(ChromeLayout.tabListHeight(rows: 40, rowHeight: 39, available: 600), 600)
     check(ChromeLayout.cardMargin <= 4, "page card margin stays thin")
     check(Settings().sidebarHoverExpand, "hover to expand is on by default")
     let old = try! JSONDecoder().decode(Settings.self, from: Data(#"{"sidebarCollapsed":true}"#.utf8))

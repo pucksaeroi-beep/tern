@@ -62,4 +62,8 @@ public enum ChromeLayout {
     public static func shown(collapsed: Bool, peeking: Bool, width: Double) -> CGFloat {
         collapsed && !peeking ? railWidth : CGFloat(width)
     }
+    /// Height of the tab list: just its rows, so "+" can sit right under the last tab, but never more than the room there is.
+    public static func tabListHeight(rows: Int, rowHeight: CGFloat, available: CGFloat) -> CGFloat {
+        max(0, min(CGFloat(rows) * rowHeight + 2, available))
+    }
 }

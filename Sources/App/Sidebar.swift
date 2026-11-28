@@ -94,13 +94,15 @@ final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
             collapseBtn.frame = NSRect(x: w - 64, y: (headerHeight - 26) / 2 - 1, width: 28, height: 26)
             newBtn.frame = NSRect(x: w - 34, y: (headerHeight - 26) / 2 - 1, width: 28, height: 26)
         }
-        footer.frame = compact ? NSRect(x: (w - 34) / 2, y: 8, width: 34, height: 30) : NSRect(x: 8, y: 8, width: w - 16, height: 32)
+        // Like Edge, "+" sits right under the last tab; with many tabs the list scrolls and "+" stays at its bottom.
         expandBtn.isHidden = !compact
-        expandBtn.frame = NSRect(x: (w - 34) / 2, y: 40, width: 34, height: 30)
+        expandBtn.frame = NSRect(x: (w - 32) / 2, y: 8, width: 32, height: 32)
         footer.title = compact ? "" : "  New tab"
         footer.imagePosition = compact ? .imageOnly : .imageLeading
-        let bottom: CGFloat = compact ? 76 : 46
-        scroll.frame = NSRect(x: 0, y: bottom, width: w, height: h - headerHeight - bottom - 4)
+        let top = h - headerHeight - 4, floor: CGFloat = compact ? 48 : 8, btn: CGFloat = 32
+        let listH = ChromeLayout.tabListHeight(rows: table.numberOfRows, rowHeight: table.rowHeight + table.intercellSpacing.height, available: top - floor - btn - 2)
+        scroll.frame = NSRect(x: 0, y: top - listH, width: w, height: listH)
+        footer.frame = compact ? NSRect(x: (w - btn) / 2, y: scroll.frame.minY - btn - 2, width: btn, height: btn) : NSRect(x: 8, y: scroll.frame.minY - btn - 2, width: w - 16, height: btn)
         table.frame.size.width = scroll.contentSize.width
         table.tableColumns.first?.width = scroll.contentSize.width
     }
@@ -171,6 +173,7 @@ final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     func reload() {
         table.reloadData()
+        needsLayout = true
     }
 
     func reloadTab(_ i: Int) {
@@ -320,14 +323,16 @@ final class TabCell: NSTableCellView {
     override func layout() {
         super.layout()
         let h = bounds.height
-        let r = bounds.insetBy(dx: 8, dy: 0)
+        // Collapsed: a square highlight around the icon, like Edge.
+        let side = min(32, h)
+        let r = collapsed ? NSRect(x: (bounds.width - side) / 2, y: (h - side) / 2, width: side, height: side) : bounds.insetBy(dx: 8, dy: 0)
         bg.frame = r
         let x0 = r.minX, W = r.maxX
         if collapsed {
             icon.frame = NSRect(x: x0 + (r.width - 18) / 2, y: (h - 18) / 2, width: 18, height: 18)
             icon.isHidden = false
             title.isHidden = true; badge.isHidden = tab?.recording != true
-            badge.frame = NSRect(x: W - 13, y: h - 13, width: 11, height: 11)
+            badge.frame = NSRect(x: W - 9, y: r.maxY - 9, width: 11, height: 11)
             spinner.frame = .zero
         } else {
             title.isHidden = false; badge.isHidden = badge.image == nil

@@ -69,6 +69,7 @@ final class ScriptRunner {
         case "codes": w?.showCodes(nil)
         case "collapse": w?.toggleCollapse()
         case "expandpeek": w?.setPeeking(true)
+        case "hovernew": w?.sidebar.footer.hover = true
         case "peek":
             if let sb = w?.sidebar, let c = sb.table.view(atColumn: 0, row: s["row"] as? Int ?? 0, makeIfNecessary: false) as? TabCell { c.mouseEntered(with: NSEvent()) }
         case "private": app.newWindow(isPrivate: true)

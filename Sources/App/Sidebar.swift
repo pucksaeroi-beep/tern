@@ -8,7 +8,7 @@ final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
     let table = NSTableView()
     let scroll = NSScrollView()
     let header = NSView()
-    let footer = HoverButton(title: "  New tab", target: nil, action: nil)
+    let footer = NewTabRow()
     let collapseBtn: NSButton
     let expandBtn = iconButton("sidebar.left", "Expand tabs (⌥⌘S)", nil, #selector(BrowserWindowController.toggleCollapse), size: 14)
     let newBtn: NSButton
@@ -66,12 +66,6 @@ final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
         collapseBtn.target = browser; newBtn.target = browser
         header.addSubview(collapseBtn); header.addSubview(newBtn)
         for b in [collapseBtn, newBtn] { (b as? HoverButton)?.dragsWindow = true }
-        footer.isBordered = false
-        footer.image = sym("plus", 12)
-        footer.imagePosition = .imageLeading
-        footer.alignment = .left
-        footer.font = .systemFont(ofSize: 13)
-        footer.contentTintColor = .secondaryLabelColor
         footer.target = browser
         footer.action = #selector(BrowserWindowController.newTab)
         addSubview(footer)
@@ -97,12 +91,12 @@ final class TabSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
         // Like Edge, "+" sits right under the last tab; with many tabs the list scrolls and "+" stays at its bottom.
         expandBtn.isHidden = !compact
         expandBtn.frame = NSRect(x: (w - 32) / 2, y: 8, width: 32, height: 32)
-        footer.title = compact ? "" : "  New tab"
-        footer.imagePosition = compact ? .imageOnly : .imageLeading
-        let top = h - headerHeight - 4, floor: CGFloat = compact ? 48 : 8, btn: CGFloat = 32
+        footer.compact = compact
+        // The "+ New tab" row has the same size, inset and icon column as a tab row.
+        let top = h - headerHeight - 4, floor: CGFloat = compact ? 48 : 8, btn: CGFloat = compact ? 32 : table.rowHeight
         let listH = ChromeLayout.tabListHeight(rows: table.numberOfRows, rowHeight: table.rowHeight + table.intercellSpacing.height, available: top - floor - btn - 2)
         scroll.frame = NSRect(x: 0, y: top - listH, width: w, height: listH)
-        footer.frame = compact ? NSRect(x: (w - btn) / 2, y: scroll.frame.minY - btn - 2, width: btn, height: btn) : NSRect(x: 8, y: scroll.frame.minY - btn - 2, width: w - 16, height: btn)
+        footer.frame = compact ? NSRect(x: (w - btn) / 2, y: scroll.frame.minY - btn - 2, width: btn, height: btn) : NSRect(x: 8, y: scroll.frame.minY - btn - table.intercellSpacing.height, width: w - 16, height: btn)
         table.frame.size.width = scroll.contentSize.width
         table.tableColumns.first?.width = scroll.contentSize.width
     }
@@ -427,5 +421,44 @@ final class TabPeek {
         if let v = v, owner !== v { return }
         pending?.cancel(); owner = nil
         panel.orderOut(nil)
+    }
+}
+
+/// "+ New tab" under the last tab. Expanded it lines up with a tab row: same 8pt inset, same rounded wash,
+/// "+" in the favicon column and the label where tab titles start. Collapsed it is a square "+".
+final class NewTabRow: HoverButton {
+    private let plus = NSImageView()
+    private let label = NSTextField(labelWithString: "New tab")
+    var compact = false { didSet { label.isHidden = compact; needsLayout = true; needsDisplay = true } }
+
+    init() {
+        super.init(frame: .zero)
+        title = ""; isBordered = false; imagePosition = .noImage
+        toolTip = "New tab (⌘T)"
+        plus.image = sym("plus", 13, .medium)
+        plus.contentTintColor = .secondaryLabelColor
+        label.font = .systemFont(ofSize: 13)
+        label.textColor = .secondaryLabelColor
+        label.lineBreakMode = .byTruncatingTail
+        addSubview(plus); addSubview(label)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    // Clicks on the icon or label belong to the button.
+    override func hitTest(_ p: NSPoint) -> NSView? { frame.contains(p) ? self : nil }
+
+    override func layout() {
+        super.layout()
+        let h = bounds.height
+        plus.frame = compact ? NSRect(x: (bounds.width - 16) / 2, y: (h - 16) / 2, width: 16, height: 16)
+                             : NSRect(x: 10, y: (h - 16) / 2, width: 16, height: 16)
+        label.frame = NSRect(x: 34, y: (h - 17) / 2, width: max(0, bounds.width - 40), height: 17)
+    }
+
+    override func draw(_ r: NSRect) {
+        guard hover && isEnabled else { return }
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        (dark ? NSColor(white: 1, alpha: 0.06) : NSColor(white: 0, alpha: 0.05)).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
     }
 }

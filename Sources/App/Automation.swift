@@ -206,6 +206,23 @@ final class Automation: MCPHost {
                 }
             }
 
+        case "element_info":
+            needTab { t in js(t, "elementInfo", ["ref": args["ref"] as? String ?? ""]) { v in var r = ToolResult.text((v as? String) ?? ""); r.target = t.host; done(r) } }
+
+        case "script_list":
+            done(.text(Scripts.shared.listText()))
+
+        case "script_save":
+            let code = args["code"] as? String ?? ""
+            guard !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return done(.error("Give code")) }
+            let id = (args["id"] as? String).flatMap { Scripts.shared.get($0) != nil ? $0 : nil }
+            var s = UserScript(name: args["name"] as? String ?? "Script", about: args["about"] as? String ?? "", match: args["match"] as? String ?? "",
+                               trigger: args["trigger"] as? String ?? "manual", everyMinutes: Double(n("every_minutes") ?? 15), code: code)
+            if let id = id { s.id = id }
+            s = Scripts.shared.upsert(s)
+            app.frontBrowser(includePrivate: false)?.agent?.scriptsChanged(highlight: s.id)
+            done(.text("saved \(s.id) “\(s.name)” for \(s.match), \(s.schedule). It is \(s.enabled ? "ON" : "OFF — tell the user to switch it on in the Scripts list (⚡ in the agent panel), or click Run to try it once")."))
+
         case "run_js":
             needTab { t in
                 let code = args["code"] as? String ?? ""

@@ -88,18 +88,33 @@ Edge has the best vertical tabs, but it's Chromium: a large app that uses more m
 **⇧⌘E** saves the page as `.md`. It takes the main article (via Readability), keeps tables, code and links, and adds front matter. **⌥⇧⌘C** copies the same Markdown to the clipboard.
 
 </td><td><img src="docs/screenshots/guide.png" alt="The built-in guide (Thai and English)" /></td></tr>
-<tr><td><img src="docs/screenshots/hero.png" alt="Agent panel" /></td>
+<tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/agent-do-dark.png" /><img src="docs/screenshots/agent-do.png" alt="Agent panel: Do on page, a pointed element and a wide table" /></picture></td>
 <td>
 
-### Agent: chat with the page
+### Agent: chat with the page, or let it do the work
 - **⇧⌘A** or the ✦ button opens a chat about the current page: summarize, translate, explain, compare.
+- **Do on page** (⌘↩): type only *what* you want, like “find embedding models”, and the AI uses this tab itself: the site's search, filters, menus and links. Then it reports back with links and a table.
+- **🎯 Point**: click the target button, then any element on the page. The AI gets its role, text, `ref` and a CSS selector, so you can say “click this to log in”.
+- **Resizable**: drag the panel's left edge, or double-click it to switch to a wide panel. Tables scroll inside their own frame, with “Widen panel” and “Copy table” (pastes into a spreadsheet).
+- **History** 🕘 keeps every chat (not private windows); open one to carry on where you left off.
+- **Export .md**: save the whole chat, or one answer, as Markdown in Downloads.
+- **Real models**: the menu shows the model behind each alias (Opus 5.5, Sonnet 5.5…). “Check which models work” asks each one a one-word question and marks the ones your account can't use. Each answer shows which model wrote it.
 - It runs on your **Claude Code CLI login** (the same way as [Kestrel](https://github.com/pucksaeroi-beep/kestrel)), so it needs no API key.
-- The page is sent **once**, as lean Markdown, together with any text you've selected. Follow-up questions resume the same session.
-- It can also **act** on the page through Tern's tools: “click Sign up”, “search for X and open the first result”. You can turn this off.
-- Choose the model: Haiku (fastest), Sonnet, or Opus.
 
 </td></tr>
 </table>
+
+### ⚡ Automation scripts
+<img src="docs/screenshots/agent-scripts.png" alt="Automation scripts list" width="440" align="right" />
+
+Ask in plain words: *“this site logs me out every 15 minutes — write a script that signs me in again”*. The AI looks at the page, writes a short script and saves it in **⚡ Scripts**, switched **off**. You read it, press **Run now** to try it, and switch it on.
+
+- **When it runs:** on each page load of the site, every N minutes on its open tabs, or only when you press Run.
+- **Where it runs:** in Tern's isolated script world, with small helpers (`tern.click`, `tern.type`, `tern.waitFor`, `tern.fillLogin()`…).
+- **Passwords:** `tern.fillLogin()` fills the password saved in Tern's vault, so neither the script nor the AI ever sees it.
+- **Tabs stay awake:** tabs that a switched-on script needs don't go to sleep.
+
+<br clear="right"/>
 
 ## 🤖 AI access (MCP)
 
@@ -174,6 +189,7 @@ make install   # copy to /Applications
 | Passwords and 2FA secrets | `~/Library/Application Support/Tern/vault.bin`, encrypted with AES-GCM; the key is in the login Keychain (“Tern Vault Key”) |
 | Cookies, cache, site data | WebKit's data store for Tern (private windows keep nothing) |
 | Recordings and screenshots | `~/Movies/Tern` (changeable) |
+| Agent chats, automation scripts | `~/Library/Application Support/Tern/agent/history/*.json`, `scripts.json` |
 
 Nothing is uploaded anywhere. The Agent sends the page you're chatting about to Claude through your own Claude Code login.
 
@@ -184,6 +200,7 @@ Sources/Core/         Pure logic, shared with the tests
   TOTP.swift          Base32, HOTP/TOTP, otpauth:// links
   Address.swift       Address bar → URL or search, search engines, host matching
   Models.swift        Settings, tabs policy, favorites (+ Edge import), vault + AES-GCM, CSV
+  AgentCore.swift     Chat history + Markdown export, model names, automation script rules
   MCP.swift           Tool catalog, JSON-RPC dispatcher, tiny HTTP server (Network.framework)
 Sources/App/          AppKit app
   App.swift           Windows, menus, session, sleep/auto-close timer, MCP lifecycle
@@ -192,7 +209,8 @@ Sources/App/          AppKit app
   Sidebar.swift       Vertical tabs        Toolbar.swift   Address bar + suggestions
   Bars.swift          Favorites bar, infobar, find bar
   Capture.swift       Screenshots, full-page stitching, tab/scroll recorder (AVAssetWriter), screen recorder
-  Agent.swift         Agent panel + `claude -p` runner (stream-json)
+  Agent.swift         Agent panel (resize, history, export, pointing) + `claude -p` runner (stream-json)
+  Scripts.swift       Automation scripts: storage, schedule, run in pages
   Automation.swift    MCP tool implementations
   Windows.swift       Settings, Passwords & Authenticator
   Codes.swift         Quick authenticator popover (toolbar shield, ⌥⌘O)
@@ -227,7 +245,13 @@ Tests/main.swift      Test runner (`make test`)
 - **Export หน้าเว็บเป็น .md** (⇧⌘E) ดึงเฉพาะเนื้อหาหลัก โดยตาราง โค้ด และลิงก์ยังอยู่ครบ
 - **รหัสผ่าน**: บันทึกและกรอกให้อัตโนมัติ, สร้างรหัสที่แข็งแรงให้, import CSV จาก Edge ได้ ข้อมูลเข้ารหัสไว้ในเครื่องและไม่ถูกส่งให้ AI
 - **Authenticator (2FA)**: โค้ด 6 หลักที่เปลี่ยนทุก 30 วินาที ใช้แค่ 2 คลิก คือกดไอคอนโล่บนแถบเครื่องมือ (หรือ ⌥⌘O) แล้วคลิกที่โค้ด โค้ดจะถูกคัดลอกพร้อม paste และถ้าหน้าเว็บกำลังขอโค้ด Tern จะกรอกให้เลย บัญชีของเว็บที่เปิดอยู่จะขึ้นก่อน เพิ่มบัญชีได้ด้วยการสแกน QR จากหน้าเว็บ
-- **Agent (⇧⌘A)**: แชทกับหน้าที่เปิดอยู่ โดยใช้ Claude Code ที่ล็อกอินไว้แล้วแบบเดียวกับ Kestrel จึงไม่ต้องใส่ API key ส่งเนื้อหาหน้าครั้งเดียวเพื่อประหยัด token และสั่งให้คลิกหรือพิมพ์บนหน้าให้ได้
+- **Agent (⇧⌘A)**: แชทกับหน้าที่เปิดอยู่ โดยใช้ Claude Code ที่ล็อกอินไว้แล้วแบบเดียวกับ Kestrel จึงไม่ต้องใส่ API key และส่งเนื้อหาหน้าแค่ครั้งเดียวเพื่อประหยัด token
+  - **Do on page**: พิมพ์แค่ว่าอยากได้อะไร เช่น “หา model embeddings” แล้ว AI จะใช้แท็บนี้ค้นและกดเองจนได้คำตอบ
+  - **🎯 ชี้ element**: กดปุ่มเป้าแล้วคลิกอะไรก็ได้บนหน้า AI จะรู้ว่าหมายถึงปุ่มไหน เช่น “กดอันนี้เพื่อ login”
+  - ลากขอบซ้ายเพื่อขยายแผงได้ (ดับเบิลคลิกเพื่อสลับเป็นแบบกว้าง) ตารางเลื่อนซ้ายขวาได้ในกรอบของตัวเอง
+  - มี History เก็บทุกแชท, Export เป็น .md ได้ทั้งแชทหรือทีละคำตอบ
+  - เมนู model แสดงรุ่นจริง (Opus 5.5, Sonnet 5.5…) และเช็คได้ว่าบัญชีใช้รุ่นไหนได้บ้าง
+- **⚡ Automation scripts**: ให้ AI เขียน script ให้ได้ เช่น “เว็บนี้ logout ทุก 15 นาที เขียน script ให้ login ใหม่อัตโนมัติ” script จะถูกบันทึกแบบปิดไว้ก่อน กด Run now เพื่อลอง แล้วเปิดสวิตช์ทิ้งไว้ได้ ส่วนรหัสผ่านใช้ที่ Tern บันทึกไว้ AI และ script จึงไม่เห็นรหัสผ่าน
 - **MCP ในตัว** สำหรับ AI: ปิดไว้เป็นค่าเริ่มต้น เปิดได้ใน Settings → AI & MCP
   - ใช้ token และกำหนดสิทธิ์ได้ (Read หรือ Read & control) และตั้งให้ถามก่อนทุก action ได้
   - tool ออกแบบให้ใช้ token น้อย: อ่านหน้าเป็น Markdown แบบย่อ และดูรายการปุ่มบรรทัดละ 1 รายการ

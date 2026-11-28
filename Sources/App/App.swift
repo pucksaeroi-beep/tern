@@ -30,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         policyTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.applyTabPolicy() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.applyTabPolicy() }
         applyMCP()
+        Scripts.shared.start(self)
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged), name: .ternSettings, object: nil)
         NSApp.activate(ignoringOtherApps: true)
         if let s = ProcessInfo.processInfo.environment["TERN_SCRIPT"] { ScriptRunner(app: self, path: s).run() }
@@ -144,7 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for w in browsers where !w.isPopup {
             var closed: [SavedTab] = []
             for t in w.tabs {
-                let act = TabActivity(lastViewed: t.lastViewed, selected: t === w.current, pinned: t.pinned, loaded: !t.isAsleep, busy: t.playing || t.recording)
+                let act = TabActivity(lastViewed: t.lastViewed, selected: t === w.current, pinned: t.pinned, loaded: !t.isAsleep, busy: t.playing || t.recording || Scripts.shared.keepsAwake(t))
                 switch TabPolicy.decide(act, now: now, sleepAfter: s.sleepMinutes * 60, closeAfter: s.autoCloseHours * 3600) {
                 case .sleep: t.sleep(); w.tabChanged(t)
                 case .close: closed.append(t.saved()); w.close(t)

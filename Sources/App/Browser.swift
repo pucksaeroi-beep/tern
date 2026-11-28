@@ -90,7 +90,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let b = root.bounds
         let full = window?.styleMask.contains(.fullScreen) ?? false
         let sw = sidebarWidth
-        let aw: CGFloat = agent.map { $0.isHidden ? 0 : $0.width } ?? 0
+        let aw: CGFloat = agent.map { $0.isHidden ? 0 : min($0.width, $0.maxWidth()) } ?? 0
         sidebar.isHidden = isPopup
         sidebar.headerHeight = 40
         sidebar.frame = NSRect(x: 0, y: 0, width: ChromeLayout.shown(collapsed: sidebar.collapsed, peeking: sidebar.peeking, width: Store.shared.settings.sidebarWidth), height: b.height)

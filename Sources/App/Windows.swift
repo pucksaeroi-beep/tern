@@ -160,7 +160,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         let regen = iconButton("arrow.clockwise", "New token (AI clients must be set up again)", self, #selector(regenToken))
         let copyCmd = NSButton(title: "Copy Claude Code command", target: self, action: #selector(copyCmd))
         let copyJSON = NSButton(title: "Copy JSON config", target: self, action: #selector(copyJSON))
-        let models = [("Claude Code default", ""), ("Sonnet", "sonnet"), ("Opus", "opus"), ("Haiku (fastest, cheapest)", "haiku")]
+        let models = [("Claude Code default", ""), ("Fable", "fable"), ("Opus", "opus"), ("Sonnet", "sonnet"), ("Haiku (fastest, cheapest)", "haiku")]
         activity.addTableColumn(col("time", "Time", 58)); activity.addTableColumn(col("client", "Client", 70)); activity.addTableColumn(col("tool", "Tool", 100))
         activity.addTableColumn(col("target", "Target", 120)); activity.addTableColumn(col("result", "Result", 52)); activity.addTableColumn(col("ms", "ms", 36))
         activity.style = .plain

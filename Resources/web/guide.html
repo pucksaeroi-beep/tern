@@ -131,13 +131,23 @@
     <li>ใช้ <b>Claude Code CLI</b> ที่ล็อกอินไว้แล้ว (เหมือน Kestrel) — ไม่ต้องใส่ API key, ถ้ายังไม่ล็อกอินให้รัน <code>claude</code> ใน Terminal ครั้งเดียว</li>
     <li>“Page attached” = ส่งเนื้อหาหน้า (Markdown แบบย่อ) ไปกับข้อความแรกของแต่ละหน้า ไม่ส่งซ้ำ ประหยัด token; ข้อความที่ไฮไลต์ไว้ก็ถูกส่งด้วย</li>
     <li>สั่งให้ทำได้: “กดปุ่ม Sign up”, “ค้นหา X แล้วเปิดผลแรก” — Agent ใช้ tool ของ Tern คลิก/พิมพ์บนหน้าให้ (ปิดได้ใน Settings → AI)</li>
-    <li>เลือกรุ่น: Haiku เร็วและถูกที่สุด, Sonnet สมดุล, Opus เก่งสุด</li>
+    <li><b>Do on page</b> (หรือ <kbd>⌘↩</kbd>): พิมพ์แค่ว่าอยากได้อะไร เช่น “หา model embeddings” AI จะใช้แท็บนี้ค้นหา กด และอ่านเองจนได้คำตอบ</li>
+    <li><b>🎯 ชี้ element</b>: กดปุ่มเป้า แล้วคลิกปุ่มหรือช่องบนหน้า AI จะได้ข้อมูลของสิ่งนั้น (กด Esc เพื่อยกเลิก) เช่น “กดอันนี้เพื่อ login”</li>
+    <li>ลากขอบซ้ายของแผงเพื่อปรับความกว้าง ดับเบิลคลิกเพื่อสลับเป็นแบบกว้าง ตารางที่กว้างเกินจะมีปุ่ม “Widen panel” และ “Copy table”</li>
+    <li>🕘 History เปิดแชทเก่ามาคุยต่อได้ ส่วน ⬇ Export ใช้บันทึกทั้งแชทเป็น .md (ใต้แต่ละคำตอบก็มี “Save .md”)</li>
+    <li>เลือกรุ่นได้ และเมนูจะแสดงรุ่นจริง เมนูสุดท้ายคือ “Check which models work…” ใช้เช็คว่าบัญชีใช้รุ่นไหนได้ ใต้คำตอบจะบอกว่ารุ่นไหนเป็นคนตอบ</li>
+    <li><b>⚡ Scripts</b>: ให้ AI เขียน script ทำงานซ้ำๆ ให้ได้ เช่น “เว็บนี้ logout ทุก 15 นาที เขียน script ให้ login ใหม่” script จะถูกบันทึกแบบปิดไว้ก่อน กด Run now เพื่อลอง แล้วค่อยเปิดสวิตช์ให้ทำงานทุกครั้งที่หน้าโหลดหรือทุก N นาที รหัสผ่านใช้จาก vault ของ Tern AI จึงไม่เห็นรหัสผ่าน</li>
   </ul><ul data-l="en">
     <li>The ✦ button or <kbd>⇧⌘A</kbd> opens the chat panel. Ask about the page: summarize, translate, explain.</li>
     <li>It uses your signed-in <b>Claude Code CLI</b> (like Kestrel) — no API key. Not signed in? Run <code>claude</code> once in Terminal.</li>
     <li>“Page attached” sends the page (lean Markdown) once per page, plus any text you selected — no repeats, fewer tokens.</li>
     <li>Ask it to act: “click Sign up”, “search X and open the first result” — it clicks and types through Tern's tools (turn off in Settings → AI).</li>
-    <li>Models: Haiku is fastest and cheapest, Sonnet balanced, Opus strongest.</li>
+    <li><b>Do on page</b> (or <kbd>⌘↩</kbd>): just say what you want — “find embedding models” — and the AI uses this tab to search, click and read until it has the answer.</li>
+    <li><b>🎯 Point</b>: press the target button, then click a button or field on the page; the AI gets its details (Esc cancels). “Click this to log in.”</li>
+    <li>Drag the panel's left edge to resize; double-click it for a wide panel. Wide tables get “Widen panel” and “Copy table”.</li>
+    <li>🕘 History reopens old chats to continue them; ⬇ exports the chat as .md (each answer also has “Save .md”).</li>
+    <li>The model menu shows the real model behind each choice; “Check which models work…” tests what your account can use. Each answer names its model.</li>
+    <li><b>⚡ Scripts</b>: ask the AI to automate something — “this site logs me out every 15 min, write a script to sign in again”. It is saved off; press Run now to try it, then switch it on (each page load, or every N minutes). Passwords come from Tern's vault, so the AI never sees them.</li>
   </ul></div></section>
 
   <section id="mcp"><h2><span data-l="th">MCP สำหรับ AI</span><span data-l="en">MCP for AI clients</span></h2>

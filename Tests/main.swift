@@ -244,5 +244,54 @@ test("MCP over HTTP: auth, tool levels, confirmation") {
     server.stop()
 }
 
+test("agent chat export, model names, prompts") {
+    var c = ChatRecord(url: "https://openrouter.ai/models", host: "openrouter.ai", now: Date(timeIntervalSince1970: 1_800_000_000))
+    c.title = ChatRecord.title(from: "หา model embeddings")
+    var u = ChatMessage(role: "user", text: "หา model embeddings"); u.act = true
+    var a = ChatMessage(role: "assistant", text: "| Model | Price |\n|---|---|\n| x | $1 |\n"); a.model = "claude-opus-5-5"; a.tools = ["page_snapshot", "type"]
+    c.messages = [u, a]
+    let md = ChatExport.markdown(c)
+    check(md.hasPrefix("# หา model embeddings\n"), "title heading")
+    check(md.contains("Page: <https://openrouter.ai/models>") && md.contains("Model: Opus 5.5"), "meta lines")
+    check(md.contains("## ➜ หา model embeddings") && md.contains("| x | $1 |"), "question and table kept")
+    check(md.contains("`page_snapshot` · `type`"), "tools listed")
+    eq(ChatExport.fileName(c), "Chat — หา model embeddings.md")
+    var slash = ChatRecord(); slash.title = "a/b: c?"
+    eq(ChatExport.fileName(slash), "Chat — a b  c.md")
+    eq(ChatRecord.title(from: String(repeating: "x", count: 80)).count, 60)
+    eq(ModelName.pretty("claude-opus-5-5"), "Opus 5.5")
+    eq(ModelName.pretty("claude-sonnet-4-5-20250929"), "Sonnet 4.5")
+    eq(ModelName.pretty("claude-haiku-5-5"), "Haiku 5.5")
+    eq(ModelName.pretty("bogus"), "Bogus")
+    check(AgentPrompt.act("find embeddings", tab: "t3").contains("tab t3") && AgentPrompt.act("x", tab: "t3").contains("<task mode=\"browser\">"), "act prompt")
+    let p = AgentPrompt.picked([["ref": "e4", "role": "button", "selector": "#login", "text": "Sign in", "html": "<button id=\"login\">"]])
+    check(p.contains("ref=\"e4\"") && p.contains("selector=\"#login\"") && p.contains(">Sign in"), "picked element prompt")
+    eq(AgentPrompt.picked([]), "")
+    let rt = try! JSONDecoder().decode(ChatRecord.self, from: JSONEncoder().encode(c))
+    eq(rt, c, "chat round-trips")
+}
+
+test("automation scripts: matching and schedule") {
+    eq(UserScript.normalize("https://www.App.Example.com/login?x=1"), "app.example.com")
+    eq(UserScript.normalize(""), "*")
+    eq(UserScript.normalize("*.example.com"), "*.example.com")
+    var s = UserScript(name: "Stay signed in", match: "example.com", trigger: "interval", everyMinutes: 15, code: "return 1", now: Date(timeIntervalSince1970: 0))
+    check(s.matches(host: "example.com") && s.matches(host: "www.example.com") && s.matches(host: "app.example.com"), "host and subdomains")
+    check(!s.matches(host: "notexample.com") && !s.matches(host: ""), "no lookalikes")
+    let w = UserScript(name: "w", match: "*.example.com", trigger: "load", code: "")
+    check(w.matches(host: "a.example.com") && w.matches(host: "example.com") && !w.matches(host: "example.org"), "wildcard")
+    check(UserScript(name: "all", match: "*", trigger: "x", code: "").trigger == "manual", "unknown trigger → manual")
+    check(!s.enabled, "saved off")
+    check(!s.isDue(now: Date()), "off scripts never run")
+    s.enabled = true
+    check(s.isDue(now: Date()), "never ran → due")
+    s.lastRun = Date(timeIntervalSince1970: 1000)
+    check(!s.isDue(now: Date(timeIntervalSince1970: 1000 + 600)), "10 min later not due")
+    check(s.isDue(now: Date(timeIntervalSince1970: 1000 + 900)), "15 min later due")
+    eq(s.schedule, "every 15 min")
+    eq(UserScript(name: "m", match: "x", trigger: "interval", everyMinutes: 0, code: "").everyMinutes, 1)
+    check(TernTools.spec("script_save")?.level == .control && TernTools.spec("script_list")?.level == .read && TernTools.spec("element_info")?.level == .read, "script tools levels")
+}
+
 print("\n\(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

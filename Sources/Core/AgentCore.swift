@@ -1,0 +1,191 @@
+import Foundation
+
+// MARK: - Chat history
+
+/// One message in an agent conversation, as saved in history and exported to Markdown.
+public struct ChatMessage: Codable, Equatable {
+    public var role: String            // user | assistant | error
+    public var text: String
+    public var tools: [String] = []
+    public var model: String? = nil
+    public var tokens: Int? = nil
+    public var cost: Double? = nil
+    public var act: Bool? = nil        // sent with "Do it on this page"
+    public var at = Date()
+    public init(role: String, text: String) { self.role = role; self.text = text }
+}
+
+public struct ChatRecord: Codable, Equatable {
+    public var id: String
+    public var title: String
+    public var url: String
+    public var host: String
+    public var created: Date
+    public var updated: Date
+    public var sessionId: String?
+    public var messages: [ChatMessage]
+
+    public init(id: String = UUID().uuidString.lowercased(), url: String = "", host: String = "", now: Date = Date()) {
+        self.id = id; self.title = ""; self.url = url; self.host = host; created = now; updated = now; messages = []
+    }
+
+    /// A short title from the first question.
+    public static func title(from text: String) -> String {
+        let one = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+        return one.count > 60 ? String(one.prefix(59)) + "…" : one
+    }
+
+    /// A one-line summary for the history list.
+    public var summary: [String: Any] {
+        ["id": id, "title": title.isEmpty ? "Untitled chat" : title, "host": host, "url": url,
+         "updated": updated.timeIntervalSince1970, "count": messages.filter { $0.role == "user" }.count]
+    }
+}
+
+public enum ChatExport {
+    /// The conversation as a Markdown document: questions as quotes, answers as they were written.
+    public static func markdown(_ c: ChatRecord, now: Date = Date()) -> String {
+        let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.dateFormat = "yyyy-MM-dd HH:mm"
+        var s = "# \(c.title.isEmpty ? "Chat" : c.title)\n\n"
+        var meta: [String] = []
+        if !c.url.isEmpty { meta.append("Page: <\(c.url)>") }
+        meta.append("Date: \(df.string(from: c.created))")
+        let models = Array(Set(c.messages.compactMap { $0.model })).sorted()
+        if !models.isEmpty { meta.append("Model: " + models.map(ModelName.pretty).joined(separator: ", ")) }
+        s += meta.map { "- " + $0 }.joined(separator: "\n") + "\n"
+        for m in c.messages {
+            switch m.role {
+            case "user":
+                s += "\n## " + (m.act == true ? "➜ " : "") + ChatRecord.title(from: m.text) + "\n\n"
+                if m.text.count > 60 || m.text.contains("\n") { s += m.text.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n") + "\n\n" }
+            case "assistant":
+                if !m.tools.isEmpty { s += "<sub>Used: " + m.tools.map { "`\($0)`" }.joined(separator: " · ") + "</sub>\n\n" }
+                s += m.text.trimmingCharacters(in: .whitespacesAndNewlines) + "\n"
+            default:
+                s += "\n> ⚠️ " + m.text + "\n"
+            }
+        }
+        return s
+    }
+
+    public static func fileName(_ c: ChatRecord) -> String {
+        let bad = CharacterSet(charactersIn: "/\\:*?\"<>|\n\r\t")
+        var t = (c.title.isEmpty ? "Chat" : c.title).components(separatedBy: bad).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        if t.hasSuffix("…") { t = String(t.dropLast()) }
+        return "Chat — " + String(t.prefix(60)).trimmingCharacters(in: .whitespaces) + ".md"
+    }
+}
+
+// MARK: - Models
+
+public enum ModelName {
+    /// Aliases Claude Code understands, in menu order ("" = the user's Claude Code default).
+    public static let aliases: [(alias: String, label: String)] = [("", "Default"), ("fable", "Fable"), ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")]
+
+    /// "claude-opus-5-5" → "Opus 5.5", "claude-sonnet-4-5-20250929" → "Sonnet 4.5".
+    public static func pretty(_ id: String) -> String {
+        var parts = id.lowercased().split(separator: "-").map(String.init)
+        if parts.first == "claude" { parts.removeFirst() }
+        guard let i = parts.firstIndex(where: { Int($0) == nil && !$0.isEmpty }) else { return id }
+        let family = parts[i].prefix(1).uppercased() + parts[i].dropFirst()
+        let nums = parts[(i + 1)...].filter { Int($0) != nil && $0.count <= 2 }
+        return nums.isEmpty ? family : family + " " + nums.joined(separator: ".")
+    }
+}
+
+/// The result of checking one model alias with a tiny prompt.
+public struct ModelStatus: Codable, Equatable {
+    public var id: String          // the real model id, e.g. claude-opus-5-5
+    public var ok: Bool
+    public var error: String?
+    public var checked: Date
+    public init(id: String, ok: Bool, error: String? = nil, checked: Date = Date()) { self.id = id; self.ok = ok; self.error = error; self.checked = checked }
+}
+
+// MARK: - Prompts
+
+public enum AgentPrompt {
+    /// "Do it on this page": turn a short instruction into a task the agent carries out in the tab.
+    public static func act(_ text: String, tab: String) -> String {
+        """
+        <task mode="browser">
+        Do this in the browser, using tab \(tab) (the page I'm on) — don't answer from memory. \
+        Use the site itself: its search box, filters, menus and links (page_snapshot → click / type → page_read). \
+        Open new tabs only if this site can't do it. When you have the answer, stop and report it concisely, \
+        with links to what you found and a table if there are several items.
+
+        \(text)
+        </task>
+        """
+    }
+
+    /// Elements the user pointed at with the picker.
+    public static func picked(_ els: [[String: Any]]) -> String {
+        guard !els.isEmpty else { return "" }
+        let lines = els.map { e -> String in
+            var s = "<element"
+            for k in ["ref", "role", "selector"] { if let v = e[k] as? String, !v.isEmpty { s += " \(k)=\"\(v.replacingOccurrences(of: "\"", with: "'"))\"" } }
+            s += ">"
+            if let t = e["text"] as? String, !t.isEmpty { s += t }
+            if let h = e["html"] as? String, !h.isEmpty { s += "\n  " + h }
+            return s + "</element>"
+        }
+        return "<pointed hint=\"The user pointed at these elements on the page. Their ref works with click / type until the page changes; selector works in scripts.\">\n" + lines.joined(separator: "\n") + "\n</pointed>"
+    }
+}
+
+// MARK: - Automation scripts
+
+/// A small script the agent wrote for a site, which the user turns on and Tern runs on a schedule or on each page load.
+public struct UserScript: Codable, Equatable {
+    public var id: String
+    public var name: String
+    public var about: String
+    public var match: String           // host, "*.example.com", or "*" for every site
+    public var trigger: String         // interval | load | manual
+    public var everyMinutes: Double
+    public var code: String
+    public var enabled: Bool
+    public var created: Date
+    public var lastRun: Date?
+    public var lastResult: String?
+    public var runs: Int
+
+    public init(id: String = "s" + String(UUID().uuidString.prefix(8)).lowercased(), name: String, about: String = "", match: String, trigger: String, everyMinutes: Double = 15, code: String, now: Date = Date()) {
+        self.id = id; self.name = name; self.about = about; self.match = UserScript.normalize(match)
+        self.trigger = ["interval", "load", "manual"].contains(trigger) ? trigger : "manual"
+        self.everyMinutes = max(1, everyMinutes); self.code = code; enabled = false; created = now; runs = 0
+    }
+
+    /// "https://www.Example.com/x" → "example.com"; keeps "*." and "*".
+    public static func normalize(_ m: String) -> String {
+        var s = m.trimmingCharacters(in: .whitespaces).lowercased()
+        if s.isEmpty { return "*" }
+        if let r = s.range(of: "://") { s = String(s[r.upperBound...]) }
+        if let i = s.firstIndex(where: { $0 == "/" || $0 == ":" }) { s = String(s[..<i]) }
+        if s.hasPrefix("www.") { s = String(s.dropFirst(4)) }
+        return s
+    }
+
+    public func matches(host: String) -> Bool {
+        let h = host.lowercased().hasPrefix("www.") ? String(host.lowercased().dropFirst(4)) : host.lowercased()
+        if h.isEmpty { return false }
+        if match == "*" { return true }
+        if match.hasPrefix("*.") { let base = String(match.dropFirst(2)); return h == base || h.hasSuffix("." + base) }
+        return h == match || h.hasSuffix("." + match)
+    }
+
+    public func isDue(now: Date) -> Bool {
+        guard enabled, trigger == "interval" else { return false }
+        guard let l = lastRun else { return true }
+        return now.timeIntervalSince(l) >= everyMinutes * 60 - 5
+    }
+
+    public var schedule: String {
+        switch trigger {
+        case "interval": return everyMinutes == 1 ? "every minute" : "every \(Int(everyMinutes)) min"
+        case "load": return "on each page load"
+        default: return "when you run it"
+        }
+    }
+}

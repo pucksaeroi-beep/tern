@@ -13,7 +13,7 @@ final class ScriptRunner {
         self.app = app
         let d = (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()
         steps = (try? JSONSerialization.jsonObject(with: d) as? [[String: Any]]) ?? []
-        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { print("script timeout"); exit(3) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (Double(ProcessInfo.processInfo.environment["TERN_SCRIPT_TIMEOUT"] ?? "") ?? 120)) { print("script timeout"); exit(3) }
     }
 
     var w: BrowserWindowController? { app.frontBrowser(includePrivate: true) }
@@ -78,7 +78,16 @@ final class ScriptRunner {
         case "policy": app.applyTabPolicy()
         case "agent-demo":
             if let p = w?.agent { p.demo(s["q"] as? String ?? "", answer: s["a"] as? String ?? "", tools: s["tools"] as? [String] ?? []) }
-        case "agent-ask": w?.agent?.ask(s["q"] as? String ?? "")
+        case "vault-login": Vault.shared.update { $0.save(host: s["host"] as? String ?? "", username: s["user"] as? String ?? "", password: s["pass"] as? String ?? "") }
+        case "script-on": Scripts.shared.setEnabled(s["id"] as? String ?? "", s["on"] as? Bool ?? true)
+        case "agent-eval": w?.agent?.evalJS(s["js"] as? String ?? "")
+        case "agent-width": Store.shared.settings.agentWidth = s["value"] as? Double ?? 400; w?.layoutAll()
+        case "script-demo":
+            var sc = UserScript(name: s["name"] as? String ?? "Stay signed in", about: s["about"] as? String ?? "", match: s["match"] as? String ?? "example.com",
+                                trigger: s["trigger"] as? String ?? "load", everyMinutes: s["every"] as? Double ?? 15, code: s["code"] as? String ?? "return 'ok'")
+            sc = Scripts.shared.upsert(sc)
+            if s["on"] as? Bool == true { Scripts.shared.setEnabled(sc.id, true) }
+        case "agent-ask": w?.agent?.ask(s["q"] as? String ?? "", act: s["act"] as? Bool ?? false)
         case "fullpage": w?.screenshotFullPage()
         case "markdown":
             if let t = w?.current, let out = s["path"] as? String {

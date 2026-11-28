@@ -282,17 +282,36 @@
   }
 
   // Markdown: Readability for the main article, Turndown (+GFM tables) to convert.
+  // For AI reads: mark what is not rendered (filtered lists, closed menus) so it is left out, like a person would not see it.
+  function markHidden() {
+    const out = [];
+    if (!document.body) return out;
+    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, { acceptNode: (el) => {
+      if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|BR|WBR|OPTION|OPTGROUP|SOURCE|TRACK|PARAM|AREA|MAP)$/.test(el.tagName)) return NodeFilter.FILTER_REJECT;
+      if (el.getClientRects().length === 0 && getComputedStyle(el).display !== 'contents') { out.push(el); return NodeFilter.FILTER_REJECT; }
+      return NodeFilter.FILTER_ACCEPT;
+    } });
+    while (w.nextNode() && out.length < 20000) { /* walk */ }
+    out.forEach((el) => el.setAttribute('data-tern-hidden', ''));
+    return out;
+  }
   function markdown({ full = false, lean = false } = {}) {
+    const hidden = lean ? markHidden() : [];
+    try { return markdownOf(full, lean); } finally { hidden.forEach((el) => el.removeAttribute('data-tern-hidden')); }
+  }
+  function markdownOf(full, lean) {
     let html = '', title = document.title, byline = '';
     if (!full && typeof Readability !== 'undefined') {
       try {
-        const art = new Readability(document.cloneNode(true), { charThreshold: 300 }).parse();
+        const doc = document.cloneNode(true);
+        doc.querySelectorAll('[data-tern-hidden]').forEach((n) => n.remove());
+        const art = new Readability(doc, { charThreshold: 300 }).parse();
         if (art && art.content && (art.textContent || '').trim().length > 200) { html = art.content; title = art.title || title; byline = art.byline || ''; }
       } catch (e) { /* fall back */ }
     }
     if (!html) {
       const body = document.body.cloneNode(true);
-      body.querySelectorAll('script, style, noscript, svg, iframe, template, [aria-hidden=true], nav[aria-label*="breadcrumb" i]').forEach((n) => n.remove());
+      body.querySelectorAll('script, style, noscript, svg, iframe, template, [aria-hidden=true], [data-tern-hidden], nav[aria-label*="breadcrumb" i]').forEach((n) => n.remove());
       html = body.innerHTML;
     }
     if (lean) {
@@ -347,5 +366,118 @@
     } else { while (hidden.length) { const [el, v] = hidden.pop(); el.style.visibility = v; } }
   }
 
-  window.__tern = { fill, fillOTP, snapshot, find, click, type, select, press, scroll, waitFor, markdown, pageMetrics, hideFixed, prepareCapture, scan };
+
+  // ---------------- element details, picker and script helpers ----------------
+  const uniq = (sel) => { try { return document.querySelectorAll(sel).length === 1; } catch (e) { return false; } };
+  const looksGenerated = (v) => /\d{4,}|[a-f0-9]{8,}|^[:_]|__|--[a-z0-9]{5,}$/i.test(v);
+  function selectorOf(el) {
+    if (!(el instanceof Element)) return '';
+    if (el.id && !looksGenerated(el.id) && uniq('#' + CSS.escape(el.id))) return '#' + CSS.escape(el.id);
+    const tag = el.tagName.toLowerCase();
+    for (const a of ['data-testid', 'data-test', 'data-qa', 'name', 'aria-label', 'placeholder', 'title', 'type', 'href']) {
+      const v = el.getAttribute(a);
+      if (!v || v.length > 80 || (a === 'href' && /^(#|javascript:)/.test(v))) continue;
+      const sel = `${tag}[${a}="${CSS.escape(v)}"]`;
+      if (uniq(sel)) return sel;
+    }
+    const parts = [];
+    let cur = el;
+    while (cur && cur.nodeType === 1 && cur !== document.body && parts.length < 6) {
+      let p = cur.tagName.toLowerCase();
+      if (cur.id && !looksGenerated(cur.id)) { parts.unshift('#' + CSS.escape(cur.id)); break; }
+      const sib = cur.parentElement ? [...cur.parentElement.children].filter((c) => c.tagName === cur.tagName) : [];
+      if (sib.length > 1) p += `:nth-of-type(${sib.indexOf(cur) + 1})`;
+      parts.unshift(p);
+      const sel = parts.join(' > ');
+      if (uniq(sel)) return sel;
+      cur = cur.parentElement;
+    }
+    return parts.join(' > ');
+  }
+  function describe(el) {
+    const target = el.closest(INTERACTIVE) || el;
+    const attrs = [...target.attributes].filter((a) => !/^(style|class)$/.test(a.name) || a.value.length < 60)
+      .slice(0, 8).map((a) => `${a.name}="${clean(a.value, 50)}"`).join(' ');
+    return { ref: refOf(target), role: roleOf(target), selector: selectorOf(target), tag: target.tagName.toLowerCase(),
+             text: clean(labelOf(target) || target.innerText || target.value || '', 120),
+             html: `<${target.tagName.toLowerCase()}${attrs ? ' ' + attrs : ''}>`, url: location.href };
+  }
+  function elementInfo({ ref }) {
+    const d = describe(byRef(ref));
+    return `${d.ref} ${d.role} "${d.text}"\nselector: ${d.selector}\n${d.html}`;
+  }
+
+  let picking = null;
+  function pick({ on = true } = {}) {
+    if (!isTop) return false;
+    if (picking) { picking.stop(); picking = null; }
+    if (!on) return false;
+    const box = document.createElement('div');
+    const tip = document.createElement('div');
+    Object.assign(box.style, { position: 'fixed', zIndex: 2147483647, pointerEvents: 'none', border: '2px solid #1688c9', background: 'rgba(22,136,201,.12)', borderRadius: '4px', transition: 'all .05s', display: 'none' });
+    Object.assign(tip.style, { position: 'fixed', zIndex: 2147483647, pointerEvents: 'none', background: '#1688c9', color: '#fff', font: '12px -apple-system, sans-serif', padding: '3px 7px', borderRadius: '5px', maxWidth: '320px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', display: 'none' });
+    document.documentElement.append(box, tip);
+    let target = null;
+    const move = (e) => {
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      if (!el || el === box) return;
+      target = el.closest(INTERACTIVE) || el;
+      const r = target.getBoundingClientRect();
+      Object.assign(box.style, { display: 'block', left: r.left - 2 + 'px', top: r.top - 2 + 'px', width: r.width + 4 + 'px', height: r.height + 4 + 'px' });
+      tip.textContent = `${roleOf(target)} “${clean(labelOf(target) || target.innerText, 50)}” — click to point the AI here · Esc cancels`;
+      Object.assign(tip.style, { display: 'block', left: Math.max(4, Math.min(r.left, innerWidth - 330)) + 'px', top: (r.top > 30 ? r.top - 26 : r.bottom + 6) + 'px' });
+    };
+    const block = (e) => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); };
+    const click = (e) => { block(e); if (target) post({ type: 'picked', element: describe(target) }); stop(); };
+    const key = (e) => { if (e.key === 'Escape') { block(e); post({ type: 'picked', cancelled: true }); stop(); } };
+    const opts = { capture: true };
+    document.addEventListener('mousemove', move, opts);
+    ['mousedown', 'mouseup', 'pointerdown', 'pointerup'].forEach((t) => document.addEventListener(t, block, opts));
+    document.addEventListener('click', click, opts);
+    document.addEventListener('keydown', key, opts);
+    const stop = () => {
+      document.removeEventListener('mousemove', move, opts);
+      ['mousedown', 'mouseup', 'pointerdown', 'pointerup'].forEach((t) => document.removeEventListener(t, block, opts));
+      document.removeEventListener('click', click, opts);
+      document.removeEventListener('keydown', key, opts);
+      box.remove(); tip.remove(); picking = null;
+    };
+    picking = { stop };
+    return true;
+  }
+
+  /// Helpers handed to automation scripts as `tern`.
+  function kit() {
+    const logs = [];
+    const q = (x) => {
+      if (x instanceof Element) return x;
+      const s = String(x || '');
+      try { const el = document.querySelector(s); if (el) return el; } catch (e) { /* not a selector */ }
+      const want = clean(s).toLowerCase();
+      if (!want) return null;
+      const cands = [...document.querySelectorAll(INTERACTIVE)].filter(visible);
+      return cands.find((el) => clean(labelOf(el)).toLowerCase() === want) || cands.find((el) => clean(labelOf(el)).toLowerCase().includes(want)) ||
+        [...document.querySelectorAll('body *')].find((el) => el.children.length === 0 && visible(el) && clean(el.textContent).toLowerCase().includes(want)) || null;
+    };
+    const t = {
+      logs,
+      $: (sel) => document.querySelector(sel),
+      $$: (sel) => [...document.querySelectorAll(sel)],
+      find: q,
+      visible: (x) => visible(q(x)),
+      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+      log: (...m) => { logs.push(m.map((x) => typeof x === 'string' ? x : JSON.stringify(x)).join(' ')); },
+      async waitFor(x, ms = 10000) { const end = Date.now() + ms; for (;;) { const el = q(x); if (el && visible(el)) return el; if (Date.now() > end) return null; await t.sleep(200); } },
+      click(x) { const el = q(x); if (!el) throw new Error(`Nothing matches ${x}`); el.scrollIntoView({ block: 'center' }); el.click(); return el; },
+      type(x, text) { const el = q(x); if (!el) throw new Error(`Nothing matches ${x}`); el.focus(); setValue(el, String(text)); return el; },
+      press(key, x) { const el = x ? q(x) : (document.activeElement || document.body); keyEv(el, key, 'keydown'); keyEv(el, key, 'keyup'); if (key === 'Enter' && el.form) el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit(); },
+      fillLogin() { post({ type: 'scriptFill' }); return t.sleep(400); },
+      hasLoginForm: () => pwFields().length > 0,
+      reload: () => { setTimeout(() => location.reload(), 50); return 'reloading'; },
+      url: location.href,
+    };
+    return t;
+  }
+
+  window.__tern = { pick, elementInfo, kit, fill, fillOTP, snapshot, find, click, type, select, press, scroll, waitFor, markdown, pageMetrics, hideFixed, prepareCapture, scan };
 })();

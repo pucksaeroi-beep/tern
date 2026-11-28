@@ -70,6 +70,13 @@ public enum TernTools {
                  properties: ["tab": tab, "text": str("Text to wait for"), "ms": int("Milliseconds (default 1000, max 15000)")], required: []),
         ToolSpec(name: "export_markdown", level: .control, description: "Save the tab as a .md file in the Downloads folder; returns the file path.",
                  properties: ["tab": tab, "full": bool("Whole page instead of the main article")], required: []),
+        ToolSpec(name: "element_info", level: .read, description: "Details of one element ref: a stable CSS selector, tag, attributes and text. Use the selector when writing a script.",
+                 properties: ["tab": tab, "ref": ref], required: ["ref"]),
+        ToolSpec(name: "script_list", level: .read, description: "The user's automation scripts (id, site, schedule, on/off, last result).", properties: [:], required: []),
+        ToolSpec(name: "script_save", level: .control, description: "Save an automation script the user can switch on in Tern's Scripts list (it is saved OFF; the user turns it on). The code is an async function body run in the page's DOM (isolated world) with a helper `tern`: tern.$(css), tern.find(textOrCss), tern.click(textOrCss), tern.type(css, text), tern.waitFor(textOrCss, ms) → element|null, tern.sleep(ms), tern.fillLogin() (fills the password Tern saved for this site — never put passwords in code), tern.log(msg), tern.reload(). `return` a short status string. Give `id` to update an existing script.",
+                 properties: ["id": str("Existing script id to replace (from script_list)"), "name": str("Short name, e.g. \"Stay signed in\""), "about": str("One sentence: what it does and why"),
+                              "match": str("Site host it runs on, e.g. app.example.com, *.example.com"), "trigger": ["type": "string", "enum": ["interval", "load", "manual"], "description": "interval = every N minutes on open tabs of the site; load = each time a page of the site loads; manual = only when the user clicks Run"],
+                              "every_minutes": int("For interval (default 15)"), "code": str("Async function body using `tern` helpers")], required: ["name", "match", "trigger", "code"]),
         ToolSpec(name: "run_js", level: .script, description: "Run JavaScript in the page (isolated world, DOM access) and return the JSON result. Only when the user turned it on.",
                  properties: ["tab": tab, "code": str("Function body; use `return`")], required: ["code"]),
     ]

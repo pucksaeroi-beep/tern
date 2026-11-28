@@ -49,6 +49,8 @@ public struct Settings: Codable, Equatable {
     public var agentModel = ""           // "" = Claude Code default
     public var agentAttachPage = true
     public var agentCanAct = true        // the agent may click / type on pages
+    public var agentWidth = 400.0        // the agent panel is dragged wider or narrower by its left edge
+    public var agentModels: [String: ModelStatus] = [:]   // alias → last check / real model id
     public var mcp = MCPSettings()
 
     public init() {}
@@ -63,6 +65,7 @@ public struct Settings: Codable, Equatable {
         g(.sidebarWidth, &sidebarWidth); g(.theme, &theme); g(.downloadsDir, &downloadsDir); g(.recordingsDir, &recordingsDir)
         g(.recordFps, &recordFps); g(.recordShowClicks, &recordShowClicks); g(.recordMic, &recordMic)
         g(.agentModel, &agentModel); g(.agentAttachPage, &agentAttachPage); g(.agentCanAct, &agentCanAct); g(.mcp, &mcp)
+        g(.agentWidth, &agentWidth); g(.agentModels, &agentModels)
     }
 }
 

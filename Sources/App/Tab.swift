@@ -150,6 +150,11 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
                 let codes = Vault.shared.data.otps.filter { HostMatch.issuer($0.issuer, matches: originHost) }
                 if codes.count == 1 { fillOTP(codes[0], frame: frame) }
             }
+        case "scriptFill":
+            // An automation script asks for this site's saved password; Tern fills it, the script never sees the vault.
+            if let l = Vault.shared.data.logins(for: originHost).first { fill(l, frame: frame) }
+        case "picked":
+            if frame.isMainFrame { owner?.agent?.picked(m) }
         case "media":
             playing = m["playing"] as? Bool ?? false
             owner?.tabChanged(self)
@@ -214,6 +219,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
         if let u = w.url, !isPrivate { History.shared.visit(u, title: w.title ?? "") }
         flushWaiters(true)
         owner?.tabChanged(self)
+        Scripts.shared.pageLoaded(self)
     }
 
     func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { flushWaiters(false) }

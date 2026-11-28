@@ -2,14 +2,23 @@ import AppKit
 import WebKit
 
 /// The right-hand panel: chat with the current page through the Claude Code CLI, which can also act on the page via Tern's MCP tools.
+/// Drag its left edge to resize it. Chats are kept in history (not for private windows) and export to Markdown.
 final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
     weak var browser: BrowserWindowController?
-    let width: CGFloat = 380
+    static let minWidth: CGFloat = 300
+    var width: CGFloat { liveWidth ?? CGFloat(Store.shared.settings.agentWidth) }
+    private var liveWidth: CGFloat?
     private var web: WKWebView!
+    private let edge = PanelEdge()
     private let runner = AgentRunner()
     private var ready = false
     private var queued: [[String: Any]] = []
     private var attach = Store.shared.settings.agentAttachPage
+    private var chat = ChatRecord()
+    private var answer: ChatMessage?
+    private var pointed: [[String: Any]] = []
+    private var checking = false
+    private var keeps: Bool { !(browser?.isPrivate ?? true) }
 
     init(browser: BrowserWindowController) {
         self.browser = browser
@@ -23,24 +32,48 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         web.setValue(false, forKey: "drawsBackground")
         web.autoresizingMask = [.width, .height]
         addSubview(web)
+        edge.panel = self
+        addSubview(edge)
         web.load(URLRequest(url: URL(string: "tern://agent/")!))
-        runner.events = { [weak self] e in self?.emit(e) }
+        runner.events = { [weak self] e in self?.track(e); self?.emit(e) }
+        runner.onModel = { [weak self] m in self?.noteModel(m) }
+        NotificationCenter.default.addObserver(self, selector: #selector(sendScripts), name: .ternScripts, object: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    override func layout() { super.layout(); web.frame = bounds.insetBy(dx: 0, dy: 0) }
+    override func layout() { super.layout(); web.frame = bounds; edge.frame = NSRect(x: 0, y: 0, width: 6, height: bounds.height) }
+
+    // MARK: resizing
+
+    func maxWidth() -> CGFloat {
+        guard let b = browser else { return 900 }
+        return max(AgentPanel.minWidth, b.root.bounds.width - b.sidebarWidth - 380)
+    }
+    func resize(to w: CGFloat, final: Bool) {
+        let v = min(maxWidth(), max(AgentPanel.minWidth, w.rounded()))
+        liveWidth = v
+        browser?.layoutAll()
+        if final { liveWidth = nil; Store.shared.settings.agentWidth = Double(v) }
+    }
+    /// Double-click the edge or "widen" from a table: switch between the normal width and a wide one.
+    func toggleWide() {
+        let wide = max(AgentPanel.minWidth, (maxWidth() * 0.9).rounded())
+        resize(to: width >= wide - 20 ? 400 : wide, final: true)
+    }
 
     func focusInput() { emit(["type": "focus"]) }
 
     /// Shows a scripted conversation (README screenshots) without calling Claude.
-    func demo(_ q: String, answer: String, tools: [String]) {
+    func demo(_ q: String, answer: String, tools: [String], model: String = "claude-opus-5-5") {
         emit(["type": "user", "text": q])
-        emit(["type": "start"])
-        for t in tools { emit(["type": "tool", "name": t, "input": ""]) }
-        emit(["type": "delta", "text": answer])
-        emit(["type": "done", "tokens": 3120])
+        startTurn(q, act: false)
+        let ev: [[String: Any]] = [["type": "start"], ["type": "model", "model": model]] + tools.map { ["type": "tool", "name": $0, "input": ""] }
+            + [["type": "delta", "text": answer], ["type": "done", "tokens": 3120, "model": model]]
+        for e in ev { track(e); emit(e) }
     }
-    func stop() { runner.stop() }
+    func stop() { runner.stop(); pick(false) }
+    /// Screenshot scripts: run JavaScript in the panel page.
+    func evalJS(_ js: String) { if ready { web.evaluateJavaScript(js, completionHandler: nil) } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.evalJS(js) } } }
 
     func tabChanged() {
         guard let t = browser?.current else { return }
@@ -55,20 +88,44 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
 
     func userContentController(_ u: WKUserContentController, didReceive m: WKScriptMessage) {
         guard let b = m.body as? [String: Any] else { return }
-        switch b["type"] as? String ?? "" {
+        let str = { (k: String) -> String in b[k] as? String ?? "" }
+        switch str("type") {
         case "ready":
             ready = true
-            emit(["type": "status", "claude": Shell.claudeBinary() ?? "", "model": Store.shared.settings.agentModel, "canAct": Store.shared.settings.agentCanAct])
+            emit(["type": "status", "claude": Shell.claudeBinary() ?? "", "model": Store.shared.settings.agentModel, "canAct": Store.shared.settings.agentCanAct, "keeps": keeps])
+            sendModels()
             queued.forEach(emit); queued = []
             tabChanged()
-        case "send": send(b["text"] as? String ?? "")
+            sendScripts()
+        case "send": send(str("text"), act: b["act"] as? Bool ?? false)
         case "stop": runner.stop()
-        case "new": runner.reset(); tabChanged()
+        case "new": newChat()
         case "attach": attach = b["on"] as? Bool ?? true; Store.shared.settings.agentAttachPage = attach
-        case "model": Store.shared.settings.agentModel = b["value"] as? String ?? ""
+        case "model": Store.shared.settings.agentModel = str("value"); sendModels()
+        case "checkModels": checkModels()
         case "close": browser?.toggleAgent()
-        case "open": if let s = b["url"] as? String, let u = URL(string: s) { browser?.openTab(u, background: false, after: browser?.current) }
-        case "copy": NSPasteboard.general.clearContents(); NSPasteboard.general.setString(b["text"] as? String ?? "", forType: .string)
+        case "widen": toggleWide()
+        case "open": if let u = URL(string: str("url")) { browser?.openTab(u, background: false, after: browser?.current) }
+        case "copy": NSPasteboard.general.clearContents(); NSPasteboard.general.setString(str("text"), forType: .string)
+        case "export": export(nil)
+        case "exportOne":
+            var c = ChatRecord(url: chat.url, host: chat.host)
+            c.title = ChatRecord.title(from: str("question"))
+            var a = ChatMessage(role: "assistant", text: str("text")); a.model = b["model"] as? String
+            c.messages = [ChatMessage(role: "user", text: str("question")), a]
+            export(c)
+        case "reveal": NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: str("path"))])
+        case "pick": pick(b["on"] as? Bool ?? true)
+        case "unpick": if let i = b["index"] as? Int, pointed.indices.contains(i) { pointed.remove(at: i) }
+        case "history": emit(["type": "history", "items": ChatHistory.list().map { $0.summary }, "current": chat.id])
+        case "load": load(str("id"))
+        case "deleteChat": ChatHistory.delete(str("id")); emit(["type": "history", "items": ChatHistory.list().map { $0.summary }, "current": chat.id])
+        case "scripts": sendScripts()
+        case "scriptToggle": Scripts.shared.setEnabled(str("id"), b["on"] as? Bool ?? false)
+        case "scriptRun": let id = str("id"); Scripts.shared.runNow(id) { [weak self] r in self?.emit(["type": "scriptResult", "id": id, "result": r]) }
+        case "scriptDelete":
+            let id = str("id"), name = Scripts.shared.get(id)?.name ?? "this script"
+            alert("Delete “\(name)”?", "It stops running and is removed from Tern.", buttons: ["Delete", "Cancel"], style: .warning, window: window) { r in if r == 0 { Scripts.shared.delete(id) } }
         default: break
         }
     }
@@ -82,17 +139,151 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         decisionHandler(.allow)
     }
 
-    /// Sends a message as if typed (also used by scripted runs).
-    func ask(_ text: String) { emit(["type": "user", "text": text]); send(text) }
+    // MARK: chat + history
 
-    private func send(_ text: String) {
+    private func newChat() { runner.reset(); chat = ChatRecord(); answer = nil; pointed = []; tabChanged() }
+
+    private func startTurn(_ text: String, act: Bool) {
+        let t = browser?.current
+        if chat.messages.isEmpty { chat = ChatRecord(id: chat.id, url: t?.url?.absoluteString ?? "", host: t?.host ?? ""); chat.title = ChatRecord.title(from: text) }
+        var m = ChatMessage(role: "user", text: text); if act { m.act = true }
+        chat.messages.append(m)
+        chat.updated = Date()
+    }
+
+    /// Mirrors runner events into the saved chat.
+    private func track(_ e: [String: Any]) {
+        switch e["type"] as? String ?? "" {
+        case "start": answer = ChatMessage(role: "assistant", text: "")
+        case "model": answer?.model = e["model"] as? String
+        case "delta": answer?.text += e["text"] as? String ?? ""
+        case "tool": answer?.tools.append(e["name"] as? String ?? "")
+        case "done":
+            if var a = answer { a.tokens = e["tokens"] as? Int; a.cost = e["cost"] as? Double; chat.messages.append(a) }
+            answer = nil; saveChat()
+        case "error":
+            if let a = answer, !a.text.isEmpty { chat.messages.append(a) }
+            answer = nil
+            chat.messages.append(ChatMessage(role: "error", text: e["message"] as? String ?? "error"))
+            saveChat()
+        default: break
+        }
+    }
+
+    private func saveChat() {
+        chat.sessionId = runner.sessionId ?? chat.sessionId
+        chat.updated = Date()
+        if keeps && !chat.messages.isEmpty { ChatHistory.save(chat) }
+    }
+
+    private func load(_ id: String) {
+        guard let c = ChatHistory.get(id) else { return }
+        runner.reset()
+        chat = c; answer = nil; pointed = []
+        runner.sessionId = c.sessionId
+        let msgs: [[String: Any]] = c.messages.map { m in
+            var d: [String: Any] = ["role": m.role, "text": m.text, "tools": m.tools]
+            if let x = m.model { d["model"] = x }; if let x = m.tokens { d["tokens"] = x }; if let x = m.cost { d["cost"] = x }; if m.act == true { d["act"] = true }
+            return d
+        }
+        emit(["type": "restore", "messages": msgs, "title": c.title])
+        tabChanged()
+    }
+
+    private func export(_ one: ChatRecord?) {
+        let c = one ?? chat
+        guard c.messages.contains(where: { $0.role == "assistant" }) else { return emit(["type": "toast", "text": "Nothing to export yet."]) }
+        let u = Store.shared.unique(ChatExport.fileName(c), in: Store.shared.downloads)
+        do {
+            try ChatExport.markdown(c).write(to: u, atomically: true, encoding: .utf8)
+            emit(["type": "toast", "text": "Saved \(u.lastPathComponent)", "path": u.path])
+        } catch { emit(["type": "toast", "text": "Could not save: \(error.localizedDescription)"]) }
+    }
+
+    // MARK: models
+
+    private func sendModels() {
+        let st = Store.shared.settings.agentModels
+        let list: [[String: Any]] = ModelName.aliases.map { a in
+            var d: [String: Any] = ["alias": a.alias, "label": a.label]
+            if let s = st[a.alias] { d["id"] = s.id; d["name"] = ModelName.pretty(s.id); d["ok"] = s.ok; if let e = s.error { d["error"] = e } }
+            return d
+        }
+        emit(["type": "models", "models": list, "selected": Store.shared.settings.agentModel, "checking": checking])
+    }
+
+    /// Sends a one-word prompt to each model alias to see which ones this Claude account can use, and their real ids.
+    private func checkModels() {
+        guard !checking, let bin = Shell.claudeBinary() else { return }
+        checking = true; sendModels()
+        var left = ModelName.aliases.map { $0.alias }
+        func next() {
+            guard !left.isEmpty else { checking = false; sendModels(); return }
+            let alias = left.removeFirst()
+            AgentRunner.probe(bin, alias: alias) { [weak self] st in
+                Store.shared.settings.agentModels[alias] = st
+                self?.sendModels()
+                next()
+            }
+        }
+        next()
+    }
+
+    /// The real model behind each answer is remembered, so the menu shows it without a check.
+    private func noteModel(_ id: String) {
+        let alias = Store.shared.settings.agentModel
+        if Store.shared.settings.agentModels[alias]?.id != id || Store.shared.settings.agentModels[alias]?.ok != true {
+            Store.shared.settings.agentModels[alias] = ModelStatus(id: id, ok: true)
+            sendModels()
+        }
+    }
+
+    // MARK: pointing at elements
+
+    private func pick(_ on: Bool) {
+        guard let t = browser?.current, t.url?.scheme?.hasPrefix("http") == true else {
+            if on { emit(["type": "toast", "text": "Open a web page first."]); emit(["type": "picking", "on": false]) }
+            return
+        }
+        t.js("pick", ["on": on]) { [weak self] r in
+            if case .failure(let e) = r { self?.emit(["type": "toast", "text": e.localizedDescription]); self?.emit(["type": "picking", "on": false]); return }
+            self?.emit(["type": "picking", "on": on])
+            if on, let w = t.webView { w.window?.makeFirstResponder(w) }
+        }
+    }
+
+    /// The content script reports the element the user clicked in pick mode.
+    func picked(_ m: [String: Any]) {
+        emit(["type": "picking", "on": false])
+        window?.makeFirstResponder(web)
+        guard let e = m["element"] as? [String: Any] else { return focusInput() }
+        pointed.append(e)
+        emit(["type": "pointed", "element": e])
+    }
+
+    @objc private func sendScripts() {
+        let host = browser?.current?.host ?? ""
+        emit(["type": "scripts", "items": Scripts.shared.payload(), "host": host])
+    }
+    func scriptsChanged(highlight id: String) { emit(["type": "scriptSaved", "id": id]) }
+
+    /// Sends a message as if typed (also used by scripted runs).
+    func ask(_ text: String, act: Bool = false) { emit(["type": "user", "text": text, "act": act]); send(text, act: act) }
+
+    private func send(_ text: String, act: Bool) {
         guard let app = browser?.app else { return }
         let t = browser?.current
+        startTurn(text, act: act)
+        if act && !Store.shared.settings.agentCanAct {
+            return emit(["type": "error", "message": "The agent may not click or type on pages. Turn on “Agent may click and type on pages” in Settings → AI."])
+        }
+        var message = act ? AgentPrompt.act(text, tab: t?.id ?? "") : text
+        if !pointed.isEmpty { message = AgentPrompt.picked(pointed) + "\n\n" + message; pointed = []; emit(["type": "pointedClear"]) }
         let go: (String?) -> Void = { [weak self] page in
             guard let self = self else { return }
             app.ensureMCP { err in
                 if let e = err { return self.emit(["type": "error", "message": "Tern's tool server could not start: \(e)"]) }
-                self.runner.run(text, page: page, tab: t, port: app.mcpPort, token: app.agentToken)
+                self.runner.run(message, page: page, tab: t, port: app.mcpPort, token: app.agentToken)
             }
         }
         guard attach, let tab = t, tab.url?.scheme?.hasPrefix("http") == true, !(browser?.isPrivate ?? false) else { return go(nil) }
@@ -117,11 +308,46 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
     }
 }
 
+/// The left edge of the agent panel: drag to resize, double-click to switch between normal and wide.
+final class PanelEdge: NSView {
+    weak var panel: AgentPanel?
+    private var startX: CGFloat = 0, startW: CGFloat = 0
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
+    override func mouseDown(with e: NSEvent) {
+        if e.clickCount == 2 { panel?.toggleWide(); return }
+        startX = e.locationInWindow.x; startW = panel?.width ?? 400
+    }
+    override func mouseDragged(with e: NSEvent) { panel?.resize(to: startW + (startX - e.locationInWindow.x), final: false) }
+    override func mouseUp(with e: NSEvent) { if e.clickCount < 2 { panel?.resize(to: startW + (startX - e.locationInWindow.x), final: true) } }
+}
+
+/// Saved chats: one JSON file each in <profile>/agent/history.
+enum ChatHistory {
+    static var dir: URL {
+        let d = Store.shared.dir.appendingPathComponent("agent/history")
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+    static func file(_ id: String) -> URL { dir.appendingPathComponent(id.filter { $0.isLetter || $0.isNumber || $0 == "-" } + ".json") }
+    static func save(_ c: ChatRecord) {
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .secondsSince1970
+        if let d = try? enc.encode(c) { try? d.write(to: file(c.id), options: .atomic) }
+    }
+    static func get(_ id: String) -> ChatRecord? { Store.read(ChatRecord.self, file(id)) }
+    static func delete(_ id: String) { try? FileManager.default.removeItem(at: file(id)) }
+    static func list(limit: Int = 200) -> [ChatRecord] {
+        let fs = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        return fs.filter { $0.pathExtension == "json" }.compactMap { Store.read(ChatRecord.self, $0) }.sorted { $0.updated > $1.updated }.prefix(limit).map { $0 }
+    }
+}
+
 /// Runs one `claude -p` turn per message, resuming the same Claude Code session for follow-ups.
 final class AgentRunner {
     var events: (([String: Any]) -> Void)?
     var sessionId: String?
     var lastAttached: String?
+    var onModel: ((String) -> Void)?
+    private var model: String?
     private var proc: Process?
     private var buf = Data()
     private var gotResult = false
@@ -140,7 +366,13 @@ final class AgentRunner {
     When the page changes, its content (as Markdown) is given inside <page> tags, and any text the user selected inside <selection>. \
     Answer about that page. Be concise; use Markdown (short paragraphs, lists, tables when useful). Reply in the language the user writes in. \
     You can use the `tern` tools: page_read (more of a long page via offset), page_snapshot (interactive elements with e-refs), click / type / select_option / press_key / scroll / navigate / tab_open, screenshot (only when layout matters). \
-    Act on the page only when the user asks you to do something. Never type passwords or payment details; ask the user to do that.
+    Act on the page only when the user asks you to do something, or sends a <task mode="browser">: then do it on the site yourself and report the result. \
+    <pointed> lists elements the user clicked to show you (use their ref with click/type, their selector in scripts). \
+    Automation: when the user wants something repeated (stay signed in, re-login after a forced logout, refresh, keep a session alive, click a button every N minutes), \
+    inspect the page (page_snapshot, element_info for selectors), then save it with script_save — a short, defensive async script that checks the page state first, \
+    uses tern.fillLogin() for saved passwords (never put credentials in code) and returns a status. Prefer trigger "load" for "log in again when the login page appears", "interval" for keep-alive. \
+    Tell the user it is saved OFF and how to switch it on (⚡ Scripts). \
+    Never type passwords or payment details; ask the user to do that.
     """
 
     func run(_ text: String, page: String?, tab: Tab?, port: Int, token: String) {
@@ -178,7 +410,7 @@ final class AgentRunner {
         p.environment = env
         let inP = Pipe(), outP = Pipe(), errP = Pipe()
         p.standardInput = inP; p.standardOutput = outP; p.standardError = errP
-        buf = Data(); gotResult = false; stderr = ""; sawText = false
+        buf = Data(); gotResult = false; stderr = ""; sawText = false; self.model = nil
         outP.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData
             if d.isEmpty { h.readabilityHandler = nil; return }
@@ -206,6 +438,44 @@ final class AgentRunner {
         inP.fileHandleForWriting.closeFile()
     }
 
+    /// One tiny turn with `--model alias`: tells whether this account can use it, and its real id.
+    static func probe(_ bin: String, alias: String, done: @escaping (ModelStatus) -> Void) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: bin)
+        let dir = Store.shared.dir.appendingPathComponent("agent")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let cfg = dir.appendingPathComponent("empty-mcp.json")
+        try? Data("{\"mcpServers\":{}}".utf8).write(to: cfg)
+        p.arguments = ["-p", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--mcp-config", cfg.path, "--tools", "",
+                       "--setting-sources", "", "--no-session-persistence"] + (alias.isEmpty ? [] : ["--model", alias])
+        p.currentDirectoryURL = dir
+        var env = ProcessInfo.processInfo.environment; env["PATH"] = Shell.path; env["CLAUDE_CODE_ENTRYPOINT"] = "tern"; p.environment = env
+        let inP = Pipe(), outP = Pipe()
+        p.standardInput = inP; p.standardOutput = outP; p.standardError = Pipe()
+        var finished = false
+        let finish: (ModelStatus) -> Void = { s in DispatchQueue.main.async { if !finished { finished = true; done(s) } } }
+        DispatchQueue.global().async {
+            do { try p.run() } catch { return finish(ModelStatus(id: alias, ok: false, error: error.localizedDescription)) }
+            inP.fileHandleForWriting.write(Data("Reply with just: OK".utf8)); inP.fileHandleForWriting.closeFile()
+            DispatchQueue.global().asyncAfter(deadline: .now() + 60) { if p.isRunning { p.terminate() } }
+            let data = outP.fileHandleForReading.readDataToEndOfFile()
+            var id = alias, ok = false, err: String? = "No answer"
+            for line in data.split(separator: 10) {
+                guard let j = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
+                if j["type"] as? String == "system", let m = j["model"] as? String { id = m }
+                if j["type"] as? String == "result" {
+                    if id == alias, let mu = j["modelUsage"] as? [String: Any], let m = AgentRunner.mainModel(Array(mu.keys)) { id = m }
+                    ok = (j["is_error"] as? Bool) != true
+                    err = ok ? nil : (j["result"] as? String).map { String($0.prefix(160)) } ?? "error"
+                }
+            }
+            finish(ModelStatus(id: id, ok: ok, error: err))
+        }
+    }
+
+    /// Claude Code also calls a small model in the background; the answer's model is the other one.
+    static func mainModel(_ ids: [String]) -> String? { ids.sorted().first { !$0.contains("haiku") } ?? ids.first }
+
     static func explain(_ m: String) -> String {
         if m.range(of: "log ?in|auth|credential|401|OAuth", options: [.regularExpression, .caseInsensitive]) != nil {
             return "Claude Code needs you to sign in: open Terminal, run `claude`, and log in. (\(m))"
@@ -227,6 +497,7 @@ final class AgentRunner {
         switch j["type"] as? String ?? "" {
         case "system":
             if let s = j["session_id"] as? String { sessionId = s }
+            if let m = j["model"] as? String, !m.isEmpty { model = m; events?(["type": "model", "model": m]) }
         case "stream_event":
             guard let ev = j["event"] as? [String: Any] else { return }
             let t = ev["type"] as? String ?? ""
@@ -251,6 +522,8 @@ final class AgentRunner {
             } else {
                 if !sawText, let r = j["result"] as? String { events?(["type": "delta", "text": r]) }
                 var e: [String: Any] = ["type": "done"]
+                if model == nil, let mu = j["modelUsage"] as? [String: Any] { model = AgentRunner.mainModel(Array(mu.keys)) }
+                if let m = model { e["model"] = m; onModel?(m) }
                 if let c = j["total_cost_usd"] as? Double { e["cost"] = c }
                 if let u = j["usage"] as? [String: Any] {
                     var n = 0

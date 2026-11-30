@@ -338,19 +338,24 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         updateToolbar()
     }
 
+    lazy var favPopover = FavoritePopover()
+    /// The star / ⌘D: saves the page (into the folder used last time) and opens the popover to rename it, pick a folder or remove it.
     @objc func toggleFavorite() {
         guard let t = current, let u = t.url, u.scheme != "tern" else { return }
-        if let f = Favorites.find(url: u.absoluteString, in: Store.shared.favorites) {
-            Favorites.remove(f.id, from: &Store.shared.favorites)
-            info("Removed from favorites.", icon: "star.slash", autoHide: 4)
-        } else {
-            let f = Favorite(title: t.displayTitle, url: u.absoluteString)
-            Store.shared.favorites.append(f)
-            info("Added “\(t.displayTitle)” to the favorites bar.", icon: "star.fill", buttons: [("Edit", { [weak self] in
-                self?.favbar.ask("Edit favorite", fields: [("Name", f.title), ("URL", f.url ?? "")]) { v in Favorites.update(f.id, in: &Store.shared.favorites) { x in x.title = v[0]; x.url = v[1] } }
-            }), ("Undo", { Favorites.remove(f.id, from: &Store.shared.favorites) })], autoHide: 6)
+        if favPopover.popover.isShown { favPopover.popover.performClose(nil); return }
+        var isNew = false
+        var f = Favorites.find(url: u.absoluteString, in: Store.shared.favorites)
+        if f == nil {
+            let nf = Favorite(title: t.displayTitle, url: u.absoluteString)
+            var list = Store.shared.favorites
+            let last = UserDefaults.standard.string(forKey: FavoritePopover.lastFolderKey)
+            if !(last.map { Favorites.insert(nf, into: $0, in: &list) } ?? false) { list.append(nf) }
+            Store.shared.favorites = list
+            f = nf; isNew = true
         }
         updateToolbar()
+        let star = toolbar.address.star
+        if star.window != nil, !star.isHidden, let f = f { favPopover.show(for: f, isNew: isNew, from: star) }
     }
 
     lazy var codes = CodesPopover(browser: self)
@@ -491,7 +496,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     @objc func findPrevMatch() { findBar?.findPrev() }
     func hideFind() {
         findBar?.removeFromSuperview(); findBar = nil
-        current?.webView?.evaluateJavaScript("getSelection().removeAllRanges()", completionHandler: nil)
+        FindBar.clear(current?.webView)
         window?.makeFirstResponder(current?.webView)
     }
 

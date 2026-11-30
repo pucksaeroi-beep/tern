@@ -55,7 +55,7 @@ final class ScriptRunner {
         if let a = s["do"] as? String { act(a, s); return DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.next() } }
         if let p = s["shot"] as? String {
             let which = s["window"] as? String ?? "browser"
-            let win: NSWindow? = which == "browser" ? w?.window : which == "peek" ? TabPeek.shared.panel : which == "codes" ? w?.codes.view.window : NSApp.windows.first { $0.title.contains(which == "settings" ? "Settings" : "Passwords") && $0.isVisible }
+            let win: NSWindow? = which == "browser" ? w?.window : which == "peek" ? TabPeek.shared.panel : which == "codes" ? w?.codes.view.window : which == "favpop" ? w?.favPopover.view.window : which == "favorites" ? NSApp.windows.first { $0.title == "Favorites" && $0.isVisible } : NSApp.windows.first { $0.title.contains(which == "settings" ? "Settings" : "Passwords") && $0.isVisible }
             guard let target = win else { print("no window for shot"); return go() }
             Shooter.shot(target) { img in
                 if let img = img, let d = Snap.png(img) { try? d.write(to: URL(fileURLWithPath: p)); print("shot", p, img.width, img.height) }
@@ -105,6 +105,22 @@ final class ScriptRunner {
             w?.recordTab()
             DispatchQueue.main.asyncAfter(deadline: .now() + (s["seconds"] as? Double ?? 2)) { self.w?.stopRecording() }
         case "scroll-record": w?.recordScroll()
+        case "find-next": w?.findBar?.findNext()
+        case "find-count": print("find-count", w?.findBar?.count.stringValue ?? "-")
+        case "fav-star": w?.toggleFavorite()
+        case "fav-folder":
+            // pick a folder in the open star popover by its title
+            w?.favPopover.pick(folder: s["title"] as? String ?? "", newName: s["new"] as? String)
+        case "fav-close": w?.favPopover.popover.performClose(nil)
+        case "fav-drag":
+            // drag bar item `from` to the left/middle/right of bar item `to` ("at": "before|into|after")
+            if let bar = w?.favbar, let from = s["from"] as? Int, let to = s["to"] as? Int {
+                let f = bar.buttonFrame(to), at = s["at"] as? String ?? "before"
+                let x = at == "into" ? f.midX : at == "after" ? f.maxX - 2 : f.minX + 2
+                print("fav-drag", bar.scriptDrop(from: from, x: x, show: s["show"] as? Bool ?? false))
+            }
+        case "fav-dump": print("favs", Store.shared.favorites.map { $0.isFolder ? "[\($0.title): \(($0.children ?? []).map { $0.title }.joined(separator: ", "))]" : $0.title }.joined(separator: " | "))
+        case "favorites": app.showFavorites()
         default: print("unknown action", a)
         }
     }

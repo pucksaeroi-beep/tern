@@ -1,9 +1,13 @@
 import AppKit
+import WebKit
 
 /// Edge-style favorites bar under the address bar. Folders open as menus.
+/// Drag a button to sort it, or onto a folder to move it in; links and tabs dropped here become favorites.
 final class FavoritesBar: NSView, NSMenuDelegate {
     weak var browser: BrowserWindowController?
-    private var buttons: [NSButton] = []
+    private var buttons: [FavButton] = []
+    private let dropLine = NSView()
+    private weak var dropFolder: FavButton?
     private let more: NSButton
     private let hint = NSTextField(labelWithString: "Press ⌘D to add this page to favorites, or right-click here to import from Microsoft Edge.")
 
@@ -15,6 +19,9 @@ final class FavoritesBar: NSView, NSMenuDelegate {
         hint.font = .systemFont(ofSize: 11)
         hint.textColor = .tertiaryLabelColor
         addSubview(hint); addSubview(more)
+        dropLine.fill(.controlAccentColor); dropLine.layer?.cornerRadius = 1; dropLine.isHidden = true
+        addSubview(dropLine)
+        registerForDraggedTypes([.ternFavorite, .URL])
         menu = NSMenu(); menu?.delegate = self
         NotificationCenter.default.addObserver(self, selector: #selector(reload), name: .ternFavorites, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(reload), name: .ternFavicon, object: nil)
@@ -25,7 +32,8 @@ final class FavoritesBar: NSView, NSMenuDelegate {
     @objc func reload() {
         buttons.forEach { $0.removeFromSuperview() }
         buttons = Store.shared.favorites.map { f in
-            let b = HoverButton(title: f.title.isEmpty ? (f.url ?? "") : f.title, target: self, action: #selector(clicked(_:)))
+            let b = FavButton(title: f.title.isEmpty ? (f.url ?? "") : f.title, target: self, action: #selector(clicked(_:)))
+            b.favID = f.id; b.url = f.url; b.isFolder = f.isFolder
             b.isBordered = false
             b.font = .systemFont(ofSize: 12)
             b.image = f.isFolder ? sym("folder", 12) : (Favicons.shared.icon(for: f.url.flatMap(URL.init)).map(FavoritesBar.small) ?? Favicons.placeholder(f.title, size: 14))
@@ -40,6 +48,7 @@ final class FavoritesBar: NSView, NSMenuDelegate {
             return b
         }
         hint.isHidden = !buttons.isEmpty
+        addSubview(dropLine, positioned: .above, relativeTo: nil)
         needsLayout = true
     }
 
@@ -128,6 +137,8 @@ final class FavoritesBar: NSView, NSMenuDelegate {
         }
         add("Add This Page", #selector(ctxAddPage))
         add("New Folder…", #selector(ctxNewFolder))
+        add("Manage Favorites…", #selector(AppDelegate.showFavorites))
+        m.items.last?.target = NSApp.delegate
         add("Import from Microsoft Edge", #selector(importEdge))
         add("Import Bookmarks File…", #selector(importFile))
         m.addItem(.separator())
@@ -150,14 +161,70 @@ final class FavoritesBar: NSView, NSMenuDelegate {
     }
 
     func ask(_ title: String, fields: [(String, String)], done: @escaping ([String]) -> Void) {
-        let a = NSAlert(); a.messageText = title
-        let stack = NSStackView(frame: NSRect(x: 0, y: 0, width: 320, height: CGFloat(fields.count) * 30)); stack.orientation = .vertical; stack.spacing = 6
-        let tfs = fields.map { (ph, v) -> NSTextField in let t = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24)); t.placeholderString = ph; t.stringValue = v; stack.addArrangedSubview(t); return t }
-        a.accessoryView = stack
-        a.addButton(withTitle: "Save"); a.addButton(withTitle: "Cancel")
-        a.window.initialFirstResponder = tfs.first
         guard let w = window else { return }
-        a.beginSheetModal(for: w) { r in if r == .alertFirstButtonReturn { done(tfs.map { $0.stringValue }) } }
+        askFields(title, fields, window: w, done: done)
+    }
+
+    // MARK: drag to sort
+
+    /// Where a drop at `p` goes: into a folder (when over the middle of its button), or before index `index` on the bar.
+    private func dropTarget(_ info: NSDraggingInfo) -> (folder: FavButton?, index: Int) {
+        dropTarget(at: convert(info.draggingLocation, from: nil), dragged: info.draggingPasteboard.string(forType: .ternFavorite))
+    }
+    func dropTarget(at p: NSPoint, dragged: String?) -> (folder: FavButton?, index: Int) {
+        let vis = buttons.enumerated().filter { !$0.element.isHidden }
+        for (i, b) in vis where p.x >= b.frame.minX - 1 && p.x < b.frame.maxX + 1 {
+            let inner = b.frame.insetBy(dx: b.frame.width * 0.22, dy: 0)
+            if b.isFolder, b.favID != dragged, p.x >= inner.minX, p.x <= inner.maxX { return (b, i) }
+            return (nil, p.x < b.frame.midX ? i : i + 1)
+        }
+        if let k = vis.first(where: { p.x < $0.element.frame.minX }) { return (nil, k.offset) }
+        return (nil, (vis.last?.offset ?? -1) + 1)
+    }
+
+    private func showDrop(_ t: (folder: FavButton?, index: Int)?) {
+        if dropFolder !== t?.folder { dropFolder?.active = false; dropFolder = t?.folder; dropFolder?.active = true }
+        guard let t = t, t.folder == nil else { dropLine.isHidden = true; return }
+        let vis = buttons.filter { !$0.isHidden }
+        let x: CGFloat = t.index < buttons.count && !buttons[t.index].isHidden ? buttons[t.index].frame.minX - 2 : (vis.last.map { $0.frame.maxX + 1 } ?? 8)
+        dropLine.frame = NSRect(x: x, y: (bounds.height - 20) / 2, width: 2, height: 20)
+        dropLine.isHidden = false
+    }
+
+    override func draggingEntered(_ info: NSDraggingInfo) -> NSDragOperation { draggingUpdated(info) }
+    override func draggingUpdated(_ info: NSDraggingInfo) -> NSDragOperation {
+        let isFav = info.draggingPasteboard.string(forType: .ternFavorite) != nil
+        guard isFav || info.draggingPasteboard.string(forType: .URL) != nil else { showDrop(nil); return [] }
+        showDrop(dropTarget(info))
+        return isFav ? .move : .copy
+    }
+    override func draggingExited(_ info: NSDraggingInfo?) { showDrop(nil) }
+    override func draggingEnded(_ info: NSDraggingInfo) { showDrop(nil) }
+    override func performDragOperation(_ info: NSDraggingInfo) -> Bool {
+        let t = dropTarget(info)
+        showDrop(nil)
+        let parent = t.folder?.favID
+        let index: Int? = t.folder == nil ? t.index : nil
+        if let id = info.draggingPasteboard.string(forType: .ternFavorite) { return Favorites.move(id, to: parent, at: index, in: &Store.shared.favorites) }
+        return FavoritesBar.dropURL(info.draggingPasteboard, into: parent, at: index)
+    }
+
+    /// Scripted runs: drop the bar item at `from` at x, as a real drag would (and leave the drop marker drawn when `show`).
+    func scriptDrop(from: Int, x: CGFloat, show: Bool) -> Bool {
+        guard from < buttons.count else { return false }
+        let id = buttons[from].favID
+        let t = dropTarget(at: NSPoint(x: x, y: bounds.midY), dragged: id)
+        if show { showDrop(t); return true }
+        return Favorites.move(id, to: t.folder?.favID, at: t.folder == nil ? t.index : nil, in: &Store.shared.favorites)
+    }
+    func buttonFrame(_ i: Int) -> NSRect { i < buttons.count ? buttons[i].frame : .zero }
+
+    /// A link, tab or address dropped from elsewhere becomes a new favorite.
+    static func dropURL(_ pb: NSPasteboard, into parent: String?, at index: Int?) -> Bool {
+        guard let s = pb.string(forType: .URL), let u = URL(string: s), u.scheme == "http" || u.scheme == "https" else { return false }
+        if Favorites.find(url: s, in: Store.shared.favorites) != nil { return false }
+        let name = pb.string(forType: .urlName).flatMap { $0.isEmpty ? nil : $0 } ?? u.host ?? s
+        return Favorites.insert(Favorite(title: name, url: s), into: parent, at: index, in: &Store.shared.favorites)
     }
 
     @objc func importEdge() {
@@ -296,25 +363,81 @@ final class FindBar: NSView, NSSearchFieldDelegate {
     @objc func findPrev() { run(backwards: true, restart: false) }
     @objc func close() { browser?.hideFind() }
 
+    /// Finds and highlights matches itself (CSS Custom Highlight API, in Tern's isolated JS world) instead of using the
+    /// page's `window.find` or the text selection: sites like Jenkins break those with `user-select: none` or by replacing
+    /// `window.find`. All matches get a yellow mark, the current one orange. Falls back to WebKit's find on macOS < 14.2.
+    static let findJS = """
+    const st = (window.__ternFind ||= { q: null, ranges: [], i: -1 });
+    const clear = () => { try { CSS.highlights.delete('tern-find'); CSS.highlights.delete('tern-find-cur'); } catch (e) {} st.q = null; st.ranges = []; st.i = -1; };
+    if (q === '') { clear(); return { n: 0, i: -1 }; }
+    if (!(window.CSS && CSS.highlights && window.Highlight)) return { n: -1, i: -1 };
+    if (!st.sheet) {
+      st.sheet = new CSSStyleSheet();
+      st.sheet.replaceSync('::highlight(tern-find){background-color:#ffe36e;color:#000}::highlight(tern-find-cur){background-color:#ff9632;color:#000}');
+    }
+    const roots = [document];
+    const stale = st.ranges.some((r) => !r.startContainer.isConnected);
+    if (restart || stale || q !== st.q) {
+      const l = q.toLowerCase(), ranges = [];
+      const skip = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TEXTAREA|SELECT|OPTION)$/;
+      const scan = (root) => {
+        if (!root.adoptedStyleSheets.includes(st.sheet)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, st.sheet];
+        const w = document.createTreeWalker(root.body || root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+        for (let n = w.nextNode(); n && ranges.length < 5000; n = w.nextNode()) {
+          if (n.nodeType === 1) { if (n.shadowRoot) scan(n.shadowRoot); continue; }
+          const p = n.parentElement;
+          if (!p || skip.test(p.tagName) || !p.getClientRects().length) continue;
+          const t = n.data.toLowerCase();
+          for (let i = t.indexOf(l); i >= 0; i = t.indexOf(l, i + l.length)) {
+            const r = new Range(); r.setStart(n, i); r.setEnd(n, i + q.length); ranges.push(r);
+          }
+        }
+      };
+      scan(document);
+      const old = st.ranges[st.i];
+      st.q = q; st.ranges = ranges;
+      // Start from the first match at or below the top of the window, like Safari.
+      st.i = -1;
+      if (ranges.length) {
+        if (restart || !old) { st.i = ranges.findIndex((r) => r.getBoundingClientRect().bottom >= 0); if (st.i < 0) st.i = 0; if (back) st.i = (st.i - 1 + ranges.length) % ranges.length; }
+        else st.i = 0;
+      }
+    } else if (st.ranges.length) {
+      st.i = (st.i + (back ? -1 : 1) + st.ranges.length) % st.ranges.length;
+    }
+    CSS.highlights.set('tern-find', new Highlight(...st.ranges));
+    const cur = st.ranges[st.i];
+    if (cur) {
+      CSS.highlights.set('tern-find-cur', new Highlight(cur));
+      const r = cur.getBoundingClientRect();
+      if (r.top < 60 || r.bottom > innerHeight - 40 || r.left < 0 || r.right > innerWidth) cur.startContainer.parentElement.scrollIntoView({ block: 'center', inline: 'nearest' });
+    } else CSS.highlights.delete('tern-find-cur');
+    return { n: st.ranges.length, i: st.i };
+    """
+
     func run(backwards: Bool, restart: Bool) {
         guard let wv = browser?.current?.webView else { return }
         let q = field.stringValue
-        if q.isEmpty { count.stringValue = ""; wv.evaluateJavaScript("getSelection().removeAllRanges()", completionHandler: nil); return }
-        let js = """
-        (function(q, back, restart){
-          if (restart) { const s = getSelection(); s.removeAllRanges(); }
-          const found = window.find(q, false, back, true, false, false, false);
-          const text = (document.body && document.body.innerText || '').toLowerCase();
-          let n = 0, i = -1; const l = q.toLowerCase();
-          while ((i = text.indexOf(l, i + 1)) >= 0 && n < 9999) n++;
-          return [found, n];
-        })(\(MCPDispatcher.jsonString(q)), \(backwards), \(restart))
-        """
-        wv.evaluateJavaScript(js) { [weak self] r, _ in
-            guard let a = r as? [Any], let n = a.last as? Int else { return }
-            self?.count.stringValue = n == 0 ? "No results" : n == 1 ? "1 match" : "\(n) matches"
-            self?.count.textColor = n == 0 ? .systemRed : .secondaryLabelColor
+        wv.callAsyncJavaScript(FindBar.findJS, arguments: ["q": q, "back": backwards, "restart": restart], in: nil, in: Web.shared.world) { [weak self] r in
+            guard let self = self else { return }
+            let d = (try? r.get()) as? [String: Any]
+            let n = (d?["n"] as? NSNumber)?.intValue ?? -1, i = (d?["i"] as? NSNumber)?.intValue ?? -1
+            if q.isEmpty { self.count.stringValue = ""; return }
+            if n >= 0 { return self.show(n == 0 ? "No results" : "\(i + 1) of \(n)", bad: n == 0) }
+            // No Highlight API (macOS < 14.2): WebKit's own find, which moves the selection.
+            let cfg = WKFindConfiguration(); cfg.backwards = backwards; cfg.caseSensitive = false; cfg.wraps = true
+            wv.find(q, configuration: cfg) { res in self.show(res.matchFound ? "Found" : "No results", bad: !res.matchFound) }
         }
+    }
+
+    private func show(_ s: String, bad: Bool) {
+        count.stringValue = s
+        count.textColor = bad ? .systemRed : .secondaryLabelColor
+    }
+
+    /// Removes the marks when the bar closes.
+    static func clear(_ wv: WKWebView?) {
+        wv?.callAsyncJavaScript(findJS, arguments: ["q": "", "back": false, "restart": true], in: nil, in: Web.shared.world, completionHandler: nil)
     }
 }
 

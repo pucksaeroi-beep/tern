@@ -237,6 +237,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if walletWin == nil { walletWin = WalletWindow(app: self) }
         walletWin?.show(mode: 0)
     }
+    private var favWin: FavoritesManager?
+    @objc func showFavorites() {
+        if favWin == nil { favWin = FavoritesManager(app: self) }
+        favWin?.show()
+    }
     @objc func showAuthenticator() {
         if walletWin == nil { walletWin = WalletWindow(app: self) }
         walletWin?.show(mode: 1)
@@ -327,6 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         view.addItem(.separator())
         add(view, "Collapse / Expand Tabs", #selector(BrowserWindowController.toggleCollapse), "s", [.command, .option])
         add(view, "Favorites Bar", #selector(BrowserWindowController.toggleFavoritesBar), "b", [.command, .shift])
+        add(view, "Manage Favorites…", #selector(showFavorites), "b", [.command, .option], target: self)
         add(view, "Agent Panel", #selector(BrowserWindowController.toggleAgent), "a", [.command, .shift])
         view.addItem(.separator())
         add(view, "Web Inspector", #selector(BrowserWindowController.inspect), "i", [.command, .option])
@@ -402,6 +408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let a = m.addItem(withTitle: "Add to Favorites", action: #selector(BrowserWindowController.toggleFavorite), keyEquivalent: "d")
             a.keyEquivalentModifierMask = [.command]
             m.addItem(withTitle: "Show / Hide Favorites Bar", action: #selector(BrowserWindowController.toggleFavoritesBar), keyEquivalent: "")
+            m.addItem(withTitle: "Manage Favorites…", action: #selector(showFavorites), keyEquivalent: "").target = self
             m.addItem(.separator())
             let w = frontBrowser(includePrivate: true)
             for i in FavoritesBar.menu(for: Store.shared.favorites, target: w?.favbar ?? self).items { m.addItem(i.copy() as! NSMenuItem) }

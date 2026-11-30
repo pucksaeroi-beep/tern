@@ -167,6 +167,38 @@ test("favorites: Edge import and edits") {
     eq(Favorites.flatten(f).count, 2)
 }
 
+test("favorites: folders, insert and drag-to-reorder moves") {
+    let sub = Favorite(id: "sub", title: "Sub", children: [Favorite(id: "s1", title: "S1", url: "https://s1.test/")])
+    var f = [Favorite(id: "a", title: "A", url: "https://a.test/"),
+             Favorite(id: "dev", title: "Dev", children: [Favorite(id: "d1", title: "D1", url: "https://d1.test/"), sub]),
+             Favorite(id: "b", title: "B", url: "https://b.test/"),
+             Favorite(id: "work", title: "Work", children: [])]
+    let ids = { (l: [Favorite]) in l.map { $0.id } }
+    eq(Favorites.folders(f).map { "\($0.depth):\($0.id)" }, ["0:dev", "1:sub", "0:work"])
+    check(Favorites.location(of: "s1", in: f)! == ("sub", 0), "location in nested folder")
+    check(Favorites.location(of: "b", in: f)! == (nil, 2), "location on the bar")
+    // reorder on the bar: drop line before index 0 / after the last item
+    check(Favorites.move("b", to: nil, at: 0, in: &f), "move b first"); eq(ids(f), ["b", "a", "dev", "work"])
+    check(Favorites.move("b", to: nil, at: 4, in: &f), "move b last"); eq(ids(f), ["a", "dev", "work", "b"])
+    check(Favorites.move("a", to: nil, at: 2, in: &f), "drop a between dev and work"); eq(ids(f), ["dev", "a", "work", "b"])
+    // folders reorder too
+    check(Favorites.move("work", to: nil, at: 0, in: &f), "move folder"); eq(ids(f), ["work", "dev", "a", "b"])
+    // into a folder, and out of a nested one
+    check(Favorites.move("a", to: "work", in: &f), "into folder"); eq(ids(f), ["work", "dev", "b"]); eq(ids(f[0].children!), ["a"])
+    check(Favorites.move("s1", to: nil, at: 1, in: &f), "out of nested folder"); eq(ids(f), ["work", "s1", "dev", "b"])
+    eq(Favorites.node("sub", in: f)?.children?.count, 0)
+    // a folder can't go inside itself or its own sub-folder; a page isn't a folder
+    let before = f
+    check(!Favorites.move("dev", to: "dev", in: &f), "folder into itself refused")
+    check(!Favorites.move("dev", to: "sub", in: &f), "folder into its child refused")
+    check(!Favorites.move("work", to: "b", in: &f), "into a page refused")
+    check(!Favorites.move("nope", to: nil, in: &f), "unknown id refused")
+    check(f == before, "refused moves leave the list alone")
+    check(Favorites.insert(Favorite(id: "n", title: "N", url: "https://n.test/"), into: "sub", in: &f), "insert into nested folder")
+    eq(Favorites.node("sub", in: f)?.children?.map { $0.id }, ["n"])
+    check(!Favorites.insert(Favorite(title: "x"), into: "missing", in: &f), "missing folder")
+}
+
 test("settings decode old files with defaults") {
     let s = try! JSONDecoder().decode(Settings.self, from: Data(#"{"searchEngine":"bing","mcp":{"enabled":true}}"#.utf8))
     eq(s.searchEngine, "bing"); eq(s.autoCloseHours, 8); eq(s.mcp.enabled, true); eq(s.mcp.port, 7434); check(s.mcp.token.count == 48, "token made")

@@ -171,6 +171,55 @@ public enum Favorites {
     public static func find(url: String, in list: [Favorite]) -> Favorite? {
         flatten(list).first { $0.url == url }
     }
+
+    public static func node(_ id: String, in list: [Favorite]) -> Favorite? {
+        for f in list { if f.id == id { return f }; if let c = f.children, let r = node(id, in: c) { return r } }
+        return nil
+    }
+
+    /// Every folder, depth-first, for folder pickers (depth 0 = on the favorites bar).
+    public static func folders(_ list: [Favorite], depth: Int = 0) -> [(id: String, title: String, depth: Int)] {
+        list.flatMap { f -> [(id: String, title: String, depth: Int)] in
+            guard let c = f.children else { return [] }
+            return [(f.id, f.title, depth)] + folders(c, depth: depth + 1)
+        }
+    }
+
+    /// The folder holding `id` (nil = the favorites bar itself) and its index there; nil if `id` isn't found.
+    public static func location(of id: String, in list: [Favorite], parent: String? = nil) -> (parent: String?, index: Int)? {
+        if let i = list.firstIndex(where: { $0.id == id }) { return (parent, i) }
+        for f in list { if let c = f.children, let r = location(of: id, in: c, parent: f.id) { return r } }
+        return nil
+    }
+
+    /// Puts `f` into folder `parent` (nil = the bar) at `index` (nil or past the end = last). False if the folder doesn't exist.
+    @discardableResult
+    public static func insert(_ f: Favorite, into parent: String?, at index: Int? = nil, in list: inout [Favorite]) -> Bool {
+        guard let p = parent else { list.insert(f, at: min(max(index ?? list.count, 0), list.count)); return true }
+        for i in list.indices where list[i].children != nil {
+            if list[i].id == p { let n = list[i].children!.count; list[i].children!.insert(f, at: min(max(index ?? n, 0), n)); return true }
+            if insert(f, into: p, at: index, in: &list[i].children!) { return true }
+        }
+        return false
+    }
+
+    /// Moves `id` into folder `parent` (nil = the bar) so it lands before what is at `index` now (nil = last),
+    /// the way a drop line between two items reads. Refuses to put a folder inside itself.
+    @discardableResult
+    public static func move(_ id: String, to parent: String?, at index: Int? = nil, in list: inout [Favorite]) -> Bool {
+        guard let from = location(of: id, in: list), let item = node(id, in: list) else { return false }
+        if let p = parent {
+            if p == id || node(p, in: item.children ?? []) != nil { return false }
+            if node(p, in: list)?.isFolder != true { return false }
+        }
+        var idx = index
+        if from.parent == parent, let i = idx, from.index < i { idx = i - 1 }
+        var copy = list
+        remove(id, from: &copy)
+        guard insert(item, into: parent, at: idx, in: &copy) else { return false }
+        if copy != list { list = copy }
+        return true
+    }
 }
 
 // MARK: - Vault (passwords + authenticator)

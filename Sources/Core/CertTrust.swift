@@ -16,10 +16,13 @@ final class CertExceptions {
     /// SHA-256 of a certificate's DER bytes, lowercase hex.
     static func fingerprint(_ der: Data) -> String { SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined() }
 
-    /// True for the URL errors that mean "the certificate isn't trusted" (not TLS failures in general).
+    /// True for the URL errors a certificate problem can show up as. WebKit often reports an untrusted
+    /// certificate as -1200 "secure connection failed" (with the peer trust attached), not as -1202.
     static func isCertError(_ e: NSError) -> Bool {
-        e.domain == NSURLErrorDomain && [NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateUntrusted,
-            NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid].contains(e.code)
+        guard e.domain == NSURLErrorDomain else { return false }
+        if [NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateUntrusted,
+            NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid].contains(e.code) { return true }
+        return e.code == NSURLErrorSecureConnectionFailed && e.userInfo[NSURLErrorFailingURLPeerTrustErrorKey] != nil
     }
 
     private var all: [String: [String]] { defaults.dictionary(forKey: key) as? [String: [String]] ?? [:] }

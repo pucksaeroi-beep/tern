@@ -330,7 +330,8 @@ test("certificate exceptions are tied to one certificate") {
     check(!c.allows(host: "other.example.test", fingerprint: fp), "other hosts are not affected")
     eq(c.hosts, ["git.example.test"])
     check(CertExceptions.isCertError(NSError(domain: NSURLErrorDomain, code: NSURLErrorServerCertificateUntrusted)), "untrusted is a cert error")
-    check(!CertExceptions.isCertError(NSError(domain: NSURLErrorDomain, code: NSURLErrorSecureConnectionFailed)), "a TLS failure is not")
+    check(!CertExceptions.isCertError(NSError(domain: NSURLErrorDomain, code: NSURLErrorSecureConnectionFailed)), "a TLS failure without a certificate is not")
+    check(CertExceptions.isCertError(NSError(domain: NSURLErrorDomain, code: NSURLErrorSecureConnectionFailed, userInfo: [NSURLErrorFailingURLPeerTrustErrorKey: "trust"])), "-1200 with the server's trust is (how WebKit reports it)")
     c.clear(); check(c.hosts.isEmpty, "clear")
     d.removePersistentDomain(forName: "tern.tests.certs")
 }

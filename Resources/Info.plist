@@ -7,6 +7,9 @@
   <key>CFBundleIdentifier</key><string>local.tern.app</string>
   <key>CFBundleExecutable</key><string>Tern</string>
   <key>CFBundleIconFile</key><string>icon</string>
+  <!-- A browser: let web content open any site, and let the user's "Visit anyway" on a certificate
+       exception take effect (ATS would otherwise refuse it for real domain names). -->
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>__VERSION__</string>
   <key>CFBundleVersion</key><string>__VERSION__</string>

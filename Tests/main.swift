@@ -317,5 +317,23 @@ test("automation scripts: matching and schedule") {
     check(TernTools.spec("script_save")?.level == .control && TernTools.spec("script_list")?.level == .read && TernTools.spec("element_info")?.level == .read, "script tools levels")
 }
 
+test("certificate exceptions are tied to one certificate") {
+    let d = UserDefaults(suiteName: "tern.tests.certs")!
+    d.removePersistentDomain(forName: "tern.tests.certs")
+    let c = CertExceptions(defaults: d)
+    let fp = CertExceptions.fingerprint(Data("cert-a".utf8)), other = CertExceptions.fingerprint(Data("cert-b".utf8))
+    eq(fp.count, 64, "sha-256 hex")
+    check(!c.allows(host: "git.example.test", fingerprint: fp), "nothing allowed at first")
+    c.allow(host: "Git.Example.test", fingerprint: fp)
+    check(c.allows(host: "git.example.test", fingerprint: fp), "allowed after Visit anyway (host case ignored)")
+    check(!c.allows(host: "git.example.test", fingerprint: other), "a different certificate on the same host is still blocked")
+    check(!c.allows(host: "other.example.test", fingerprint: fp), "other hosts are not affected")
+    eq(c.hosts, ["git.example.test"])
+    check(CertExceptions.isCertError(NSError(domain: NSURLErrorDomain, code: NSURLErrorServerCertificateUntrusted)), "untrusted is a cert error")
+    check(!CertExceptions.isCertError(NSError(domain: NSURLErrorDomain, code: NSURLErrorSecureConnectionFailed)), "a TLS failure is not")
+    c.clear(); check(c.hosts.isEmpty, "clear")
+    d.removePersistentDomain(forName: "tern.tests.certs")
+}
+
 print("\n\(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

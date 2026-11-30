@@ -33,6 +33,8 @@ Tern runs on WebKit, the engine that ships with macOS, so there's no bundled Chr
    ```
 4. Optional: to use the Agent panel, install [Claude Code](https://claude.com/claude-code) and run `claude` once to sign in.
 
+> **Company sites with their own certificate.** An internal site (say a self-hosted Git server) signed by a company CA that macOS doesn't trust shows “Can't open this page”. If you know the site, click **Visit … anyway** under *Try again*, as in Safari. Tern remembers that exact certificate, shows ⚠︎ instead of the lock in the address bar, and asks again if the site's certificate changes. Installing the company CA in Keychain Access also works.
+
 ## Why Tern?
 
 Edge has the best vertical tabs, but it's Chromium: a large app that uses more memory with every tab. Tern keeps the parts of Edge you use every day and runs on the WebKit already built into macOS:
@@ -194,6 +196,8 @@ make install   # copy to /Applications
 | Recordings and screenshots | `~/Movies/Tern` (changeable) |
 | Agent chats, automation scripts | `~/Library/Application Support/Tern/agent/history/*.json`, `scripts.json` |
 
+| Certificate exceptions (“Visit … anyway”) | `defaults read local.tern.app certExceptions` (host → certificate SHA-256); `defaults delete local.tern.app certExceptions` removes them |
+
 Nothing is uploaded anywhere. The Agent sends the page you're chatting about to Claude through your own Claude Code login.
 
 ## 🧱 Project structure
@@ -266,6 +270,9 @@ Tests/main.swift      Test runner (`make test`)
 1. ดาวน์โหลด [Tern-mac-arm64.dmg](https://github.com/pucksaeroi-beep/tern/releases/latest/download/Tern-mac-arm64.dmg)
 2. ลาก Tern ไปไว้ใน Applications
 3. เปิดครั้งแรกให้ไปที่ System Settings → Privacy & Security แล้วกด **Open Anyway**
+
+**เว็บภายในบริษัทที่ขึ้นว่า certificate is invalid**
+เว็บภายใน (เช่น Git server ของบริษัท) ที่ใช้ใบรับรองของบริษัทเอง หรือแบบ self-signed จะขึ้นหน้า "Can't open this page" ถ้ารู้จักเว็บนั้นให้กดลิงก์ **Visit … anyway** ใต้ปุ่ม Try again เหมือนใน Safari Tern จะจำไว้คู่กับใบรับรองใบนั้น ครั้งต่อไปจึงเข้าได้เลย และแถบที่อยู่จะแสดงไอคอน ⚠︎ แทนรูปกุญแจ ถ้าวันหลังเว็บนั้นใช้ใบรับรองใบอื่น Tern จะถามใหม่ อีกทางหนึ่งคือติดตั้ง CA ของบริษัทลงใน Keychain แล้วเว็บจะเปิดได้ตามปกติ
 
 **ข้อจำกัดที่ควรรู้**
 - ติดตั้ง extension ของ Chrome หรือ Edge ไม่ได้ เพราะ engine คือ WebKit

@@ -283,7 +283,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         toolbar.reload.image = sym(loading ? "xmark" : "arrow.clockwise", loading ? 13 : 14)
         toolbar.reload.toolTip = loading ? "Stop" : "Reload (⌘R)"
         toolbar.setProgress(t?.progress ?? 0, loading: loading)
-        toolbar.address.show(url: t?.url, secure: t?.url?.scheme == "https", isPrivate: isPrivate)
+        toolbar.address.show(url: t?.url, secure: t?.isSecure ?? false, isPrivate: isPrivate)
         let fav = t?.url.flatMap { Favorites.find(url: $0.absoluteString, in: Store.shared.favorites) } != nil
         toolbar.address.star.image = sym(fav ? "star.fill" : "star", 13)
         toolbar.address.star.contentTintColor = fav ? .systemYellow : .secondaryLabelColor

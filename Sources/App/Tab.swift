@@ -24,12 +24,18 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var observers: [NSKeyValueObservation] = []
     private var loadWaiters: [(Bool) -> Void] = []
     private var autofilledURL: URL?
+    /// Certificates macOS refused on this tab, by host (leaf SHA-256), so the error page can offer "Visit anyway".
+    private var badCerts: [String: String] = [:]
+    /// The page behind the certificate error shown now, if any.
+    private var certErrorPage: (url: URL, host: String, fingerprint: String)?
 
     var isAsleep: Bool { webView == nil }
     var isLoading: Bool { webView?.isLoading ?? false }
     var progress: Double { webView?.estimatedProgress ?? 0 }
     var favicon: NSImage? { Favicons.shared.icon(for: url) }
     var host: String { url?.host ?? "" }
+    /// HTTPS whose certificate macOS trusts (not one the user let through with "Visit anyway").
+    var isSecure: Bool { url?.scheme == "https" && !CertExceptions.shared.hosts.contains(host.lowercased()) }
     var displayTitle: String {
         if !title.isEmpty { return title }
         if url?.scheme == "tern" && url?.host == "newtab" { return "New Tab" }
@@ -183,6 +189,16 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, preferences: WKWebpagePreferences, decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         if a.shouldPerformDownload { return decisionHandler(.download, preferences) }
         guard let u = a.request.url else { return decisionHandler(.allow, preferences) }
+        if u.scheme == "tern", u.host == "cert-proceed" {
+            // Only the certificate error page Tern itself showed in this tab can trigger this.
+            if let e = certErrorPage, a.targetFrame?.isMainFrame ?? false, w.url?.absoluteString == "about:blank" {
+                CertExceptions.shared.allow(host: e.host, fingerprint: e.fingerprint)
+                certErrorPage = nil
+                title = ""
+                w.load(URLRequest(url: e.url))
+            }
+            return decisionHandler(.cancel, preferences)
+        }
         if let s = u.scheme?.lowercased(), !Tab.webSchemes.contains(s) {
             NSWorkspace.shared.open(u)
             return decisionHandler(.cancel, preferences)
@@ -228,8 +244,17 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
         flushWaiters(false)
         let ns = e as NSError
         if ns.code == NSURLErrorCancelled || (ns.domain == "WebKitErrorDomain" && (ns.code == 102 || ns.code == 204)) { return }
-        let failing = (ns.userInfo[NSURLErrorFailingURLStringErrorKey] as? String) ?? url?.absoluteString ?? ""
+        let failing = (ns.userInfo[NSURLErrorFailingURLStringErrorKey] as? String)
+            ?? (ns.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.absoluteString ?? url?.absoluteString ?? ""
+        var extra = ""
+        certErrorPage = nil
+        if CertExceptions.isCertError(ns), let u = URL(string: failing), let h = u.host?.lowercased(), let fp = badCerts[h] {
+            certErrorPage = (u, h, fp)
+            extra = "<div class=\"cert\"><p>macOS doesn't trust this site's certificate. This is normal for a company's internal site (for example a self-hosted Git server) that uses its own certificate. Only continue if you know this site.</p>"
+                + "<a href=\"tern://cert-proceed\">Visit \(escapeHTML(h)) anyway</a></div>"
+        }
         let html = Web.text("error.html").replacingOccurrences(of: "{{MESSAGE}}", with: escapeHTML(ns.localizedDescription))
+            .replacingOccurrences(of: "{{EXTRA}}", with: extra)
             .replacingOccurrences(of: "{{URL}}", with: escapeHTML(failing)).replacingOccurrences(of: "{{URLJS}}", with: escapeHTML(MCPDispatcher.jsonString(failing)).replacingOccurrences(of: "'", with: "&#39;"))
         w.loadHTMLString(html, baseURL: URL(string: "about:blank"))
         if let u = URL(string: failing) { url = u }
@@ -241,6 +266,22 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ w: WKWebView, didReceive ch: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let m = ch.protectionSpace.authenticationMethod
+        if m == NSURLAuthenticationMethodServerTrust, let trust = ch.protectionSpace.serverTrust {
+            let host = ch.protectionSpace.host.lowercased()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let ok = SecTrustEvaluateWithError(trust, nil)
+                let fp = ok ? nil : Tab.leafFingerprint(trust)
+                DispatchQueue.main.async {
+                    guard let fp = fp else { return completionHandler(.performDefaultHandling, nil) }
+                    if CertExceptions.shared.allows(host: host, fingerprint: fp) {
+                        return completionHandler(.useCredential, URLCredential(trust: trust))
+                    }
+                    self.badCerts[host] = fp
+                    completionHandler(.performDefaultHandling, nil)
+                }
+            }
+            return
+        }
         guard m == NSURLAuthenticationMethodHTTPBasic || m == NSURLAuthenticationMethodHTTPDigest, ch.previousFailureCount < 3, let win = w.window else {
             return completionHandler(.performDefaultHandling, nil)
         }
@@ -258,6 +299,11 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
             if r == .alertFirstButtonReturn { completionHandler(.useCredential, URLCredential(user: u.stringValue, password: p.stringValue, persistence: .forSession)) }
             else { completionHandler(.cancelAuthenticationChallenge, nil) }
         }
+    }
+
+    static func leafFingerprint(_ trust: SecTrust) -> String? {
+        guard SecTrustGetCertificateCount(trust) > 0 else { return nil }
+        return SecTrustGetCertificateAtIndex(trust, 0).map { CertExceptions.fingerprint(SecCertificateCopyData($0) as Data) }
     }
 
     // MARK: WKUIDelegate

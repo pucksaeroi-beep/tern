@@ -7,7 +7,10 @@
   .ic { font-size: 44px; opacity: .5; }
   h1 { font-size: 22px; margin: 8px 0; }
   p { opacity: .7; word-break: break-word; }
+  .cert { margin-top: 18px; padding: 12px 16px; border-radius: 10px; background: color-mix(in srgb, CanvasText 6%, transparent); text-align: left; }
+  .cert p { margin: 0 0 8px; font-size: 13px; }
+  .cert a { color: #0a84ff; font-size: 13px; }
   button { margin-top: 12px; font: inherit; padding: 6px 16px; border-radius: 8px; border: 0; background: #0a84ff; color: #fff; cursor: pointer; }
 </style></head>
 <body><div class="box"><div class="ic">⚠︎</div><h1>Can't open this page</h1><p>{{MESSAGE}}</p><p><small>{{URL}}</small></p>
-<button onclick='location.href="{{URLJS}}"'>Try again</button></div></body></html>
+<button onclick='location.href="{{URLJS}}"'>Try again</button>{{EXTRA}}</div></body></html>

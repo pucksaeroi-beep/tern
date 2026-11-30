@@ -146,8 +146,9 @@ final class AddressBox: NSView, NSTextFieldDelegate {
         field.stringValue = AddressInput.display(url)
         if url?.scheme == "tern" { site.image = sym("sparkle", 12) }
         else if isPrivate && (url == nil || field.stringValue.isEmpty) { site.image = sym("eyeglasses", 12) }
-        else { site.image = sym(secure ? "lock.fill" : (url?.scheme == "http" ? "exclamationmark.triangle" : "globe"), 11) }
-        site.toolTip = secure ? "Secure connection (HTTPS)" : url?.scheme == "http" ? "Not secure (HTTP)" : nil
+        else { site.image = sym(secure ? "lock.fill" : (url?.scheme == "http" || url?.scheme == "https" ? "exclamationmark.triangle" : "globe"), 11) }
+        site.toolTip = secure ? "Secure connection (HTTPS)" : url?.scheme == "http" ? "Not secure (HTTP)"
+            : url?.scheme == "https" ? "Certificate not trusted by macOS — you chose to visit this site anyway" : nil
         field.placeholderString = isPrivate ? "Private window — search or type a URL" : "Search \(Store.shared.engine.name) or type a URL"
     }
 
@@ -162,7 +163,7 @@ final class AddressBox: NSView, NSTextFieldDelegate {
     func controlTextDidEndEditing(_ n: Notification) {
         editing = false; updateColors()
         suggestions.hide()
-        if let b = browser { show(url: b.current?.url, secure: b.current?.url?.scheme == "https", isPrivate: b.isPrivate) }
+        if let b = browser { show(url: b.current?.url, secure: b.current?.isSecure ?? false, isPrivate: b.isPrivate) }
     }
 
     func controlTextDidChange(_ n: Notification) {
@@ -240,7 +241,7 @@ final class AddressBox: NSView, NSTextFieldDelegate {
             go(suggestions.visible && suggestions.selected >= 0 ? suggestions.current : nil); return true
         case #selector(NSResponder.cancelOperation(_:)):
             if suggestions.visible { suggestions.hide(); return true }
-            if let b = browser { editing = false; show(url: b.current?.url, secure: b.current?.url?.scheme == "https", isPrivate: b.isPrivate); window?.makeFirstResponder(b.current?.webView) }
+            if let b = browser { editing = false; show(url: b.current?.url, secure: b.current?.isSecure ?? false, isPrivate: b.isPrivate); window?.makeFirstResponder(b.current?.webView) }
             return true
         default: break
         }

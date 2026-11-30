@@ -203,24 +203,43 @@ final class Favicons {
 
     func fetch(_ icon: URL, for pageURL: URL?) { if let k = Favicons.key(pageURL) { fetch(icon, for: k, force: true) } }
 
+    /// Its own session: sites the user chose to trust anyway (company certificates) serve their icon here too.
+    private lazy var session = URLSession(configuration: .default, delegate: TrustedExceptions(), delegateQueue: nil)
+
     private func fetch(_ icon: URL, for k: String, force: Bool = false) {
         if loading.contains(k) && !force { return }
         loading.insert(k)
-        URLSession.shared.dataTask(with: icon) { [weak self] d, r, _ in
-            guard let self = self, let d = d, (r as? HTTPURLResponse)?.statusCode ?? 0 < 400, let img = NSImage(data: d), img.isValid else { return }
-            let out = NSImage(size: NSSize(width: 32, height: 32))
-            out.lockFocus()
-            NSGraphicsContext.current?.imageInterpolation = .high
-            img.draw(in: NSRect(x: 0, y: 0, width: 32, height: 32))
-            out.unlockFocus()
-            DispatchQueue.main.async {
-                self.mem[k] = out
-                if let t = out.tiffRepresentation, let rep = NSBitmapImageRep(data: t), let png = rep.representation(using: .png, properties: [:]) {
-                    try? png.write(to: self.dir.appendingPathComponent(k + ".png"))
-                }
-                NotificationCenter.default.post(name: .ternFavicon, object: k)
-            }
+        session.dataTask(with: icon) { [weak self] d, r, _ in
+            guard let self = self, let d = d, (r as? HTTPURLResponse)?.statusCode ?? 0 < 400 else { return }
+            DispatchQueue.main.async { _ = self.save(d, key: k) }
         }.resume()
+    }
+
+    /// An icon the page fetched itself (data: URL from the content script).
+    func store(_ d: Data, for pageURL: URL?) -> Bool {
+        guard let k = Favicons.key(pageURL) else { return false }
+        return save(d, key: k)
+    }
+
+    static func decodeDataURL(_ s: String) -> Data? {
+        guard s.hasPrefix("data:"), let comma = s.firstIndex(of: ",") else { return nil }
+        let meta = s[s.startIndex..<comma], body = String(s[s.index(after: comma)...])
+        return meta.hasSuffix(";base64") ? Data(base64Encoded: body) : body.removingPercentEncoding.map { Data($0.utf8) }
+    }
+
+    private func save(_ d: Data, key k: String) -> Bool {
+        guard let img = NSImage(data: d), img.isValid, img.size.width > 0 else { return false }
+        let out = NSImage(size: NSSize(width: 32, height: 32))
+        out.lockFocus()
+        NSGraphicsContext.current?.imageInterpolation = .high
+        img.draw(in: NSRect(x: 0, y: 0, width: 32, height: 32))
+        out.unlockFocus()
+        mem[k] = out
+        if let t = out.tiffRepresentation, let rep = NSBitmapImageRep(data: t), let png = rep.representation(using: .png, properties: [:]) {
+            try? png.write(to: dir.appendingPathComponent(k + ".png"))
+        }
+        NotificationCenter.default.post(name: .ternFavicon, object: k)
+        return true
     }
 
     /// A letter tile for sites without an icon.
@@ -353,4 +372,17 @@ func alert(_ title: String, _ info: String = "", buttons: [String] = ["OK"], sty
     for b in buttons { a.addButton(withTitle: b) }
     if let w = window { a.beginSheetModal(for: w) { r in done?(r.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue) } }
     else { let r = a.runModal(); done?(r.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue) }
+}
+
+/// URLSession delegate that accepts a certificate macOS doesn't trust only when the user already chose
+/// "Visit anyway" for that exact certificate on that host (see CertExceptions).
+final class TrustedExceptions: NSObject, URLSessionDelegate {
+    func urlSession(_ s: URLSession, didReceive c: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard c.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = c.protectionSpace.serverTrust else { return completionHandler(.performDefaultHandling, nil) }
+        if SecTrustEvaluateWithError(trust, nil) { return completionHandler(.performDefaultHandling, nil) }
+        if let fp = Tab.leafFingerprint(trust), CertExceptions.shared.allows(host: c.protectionSpace.host, fingerprint: fp) {
+            return completionHandler(.useCredential, URLCredential(trust: trust))
+        }
+        completionHandler(.performDefaultHandling, nil)
+    }
 }

@@ -229,6 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if settingsWin == nil { settingsWin = SettingsWindow(app: self) }
         settingsWin?.show()
     }
+    func settingsTab(_ t: String) { settingsWin?.show(tab: t) }
     @objc func showAISettings() {
         if settingsWin == nil { settingsWin = SettingsWindow(app: self) }
         settingsWin?.show(tab: "AI & MCP")

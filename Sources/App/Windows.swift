@@ -58,6 +58,8 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     private var recFolder = NSTextField(labelWithString: "")
     private var dlFolder = NSTextField(labelWithString: "")
     private var neverLabel = NSTextField(labelWithString: "")
+    private let serverList = NSStackView()
+    private let serverMsg = NSTextField(wrappingLabelWithString: "")
 
     init(app: AppDelegate) {
         self.app = app
@@ -72,6 +74,7 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         tabs.addTabViewItem(item("Tabs", "sidebar.left", tabsPane()))
         tabs.addTabViewItem(item("Passwords", "key", passwords()))
         tabs.addTabViewItem(item("AI & MCP", "sparkles", ai()))
+        tabs.addTabViewItem(item("Agent", "terminal", agentPane()))
         tabs.addTabViewItem(item("Recording", "record.circle", recordingPane()))
         w.contentViewController = tabs
         w.setContentSize(NSSize(width: 680, height: 540))
@@ -185,6 +188,48 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
             row("Recent AI activity:", [sc]),
         ])
         return g
+    }
+
+    /// What the agent panel may use on this Mac: Claude Code's file and terminal tools, and other MCP servers.
+    private func agentPane() -> NSView {
+        let files = [("Off — web pages only", "off"), ("Read files", "read"), ("Read & edit files", "write"), ("Edit files & run terminal commands", "full")]
+        serverList.orientation = .vertical; serverList.alignment = .leading; serverList.spacing = 4
+        serverMsg.font = .systemFont(ofSize: 11.5); serverMsg.textColor = .secondaryLabelColor; serverMsg.preferredMaxLayoutWidth = 420
+        let edit = NSButton(title: "Edit servers.json…", target: self, action: #selector(editServers))
+        let pel = NSButton(title: "Add Pelican", target: self, action: #selector(addPelican))
+        let reload = iconButton("arrow.clockwise", "Reload the list", self, #selector(reloadServers))
+        let g = grid([
+            row("Files & terminal:", [popup(files, s.agentFiles, self, #selector(setAgentFiles(_:)))]),
+            row("", [note("Uses Claude Code's own Read / Edit / Bash tools. Folders: paste a folder path into the chat (or drop a folder on it) and the AI may read it, even when this is off. Edits and commands stay inside those folders, except commands in the last mode.")]),
+            row("MCP servers:", [check("Use my Claude Code MCP servers (~/.claude.json)", s.agentClaudeMCP, self, #selector(setClaudeMCP(_:)))]),
+            row("", [serverList]),
+            row("", [edit, pel, reload]),
+            row("", [serverMsg]),
+            row("", [note("Local (stdio) servers such as filesystem or a terminal run as your user while the agent works. Kestrel runs Claude Code itself and has no MCP server to add; Pelican's server shares only the databases you allow in Pelican.")]),
+        ])
+        reloadServers()
+        return g
+    }
+
+    @objc func setAgentFiles(_ p: NSPopUpButton) { s.agentFiles = val(p) }
+    @objc func setClaudeMCP(_ b: NSButton) { s.agentClaudeMCP = b.state == .on; reloadServers() }
+    @objc func editServers() { AgentServers.edit(); serverMsg.stringValue = "Save the file, then press ↻." }
+    @objc func addPelican() { serverMsg.stringValue = AgentServers.addPelican(); reloadServers() }
+    @objc func toggleServer(_ b: NSButton) {
+        let n = b.identifier?.rawValue ?? ""
+        var off = s.agentMCPOff; off.removeAll { $0 == n }
+        if b.state == .off { off.append(n) }
+        s.agentMCPOff = off
+    }
+    @objc func reloadServers() {
+        serverList.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let all = AgentServers.all()
+        if all.isEmpty { serverList.addArrangedSubview(note("No other servers yet.")) }
+        for e in all {
+            let b = check("\(e.name)  —  \(e.kind), from \(e.source)", e.on, self, #selector(toggleServer(_:)))
+            b.identifier = NSUserInterfaceItemIdentifier(e.name)
+            serverList.addArrangedSubview(b)
+        }
     }
 
     private func col(_ id: String, _ t: String, _ w: CGFloat) -> NSTableColumn {

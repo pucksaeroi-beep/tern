@@ -55,6 +55,9 @@ public struct Settings: Codable, Equatable {
     public var agentInstructions = ""    // the user's own rules for the agent, on every site
     public var siteInstructions: [String: String] = [:]   // host (no www.) → the user's notes for that site
     public var mcp = MCPSettings()
+    public var agentFiles = "off"        // off | read | write | full — Claude Code's own file / terminal tools for the agent
+    public var agentClaudeMCP = false    // also give the agent the MCP servers set up in Claude Code (~/.claude.json)
+    public var agentMCPOff: [String] = []  // server names switched off
 
     public init() {}
     public init(from d: Decoder) throws {
@@ -70,6 +73,7 @@ public struct Settings: Codable, Equatable {
         g(.agentModel, &agentModel); g(.agentAttachPage, &agentAttachPage); g(.agentCanAct, &agentCanAct); g(.mcp, &mcp)
         g(.agentWidth, &agentWidth); g(.agentModels, &agentModels); g(.realInput, &realInput)
         g(.agentInstructions, &agentInstructions); g(.siteInstructions, &siteInstructions)
+        g(.agentFiles, &agentFiles); g(.agentClaudeMCP, &agentClaudeMCP); g(.agentMCPOff, &agentMCPOff)
     }
 }
 

@@ -281,25 +281,36 @@ final class Automation: MCPHost {
         case "type":
             needTab { t in
                 let before = t.url
-                if self.hands {
-                    let text = args["text"] as? String ?? "", ref = args["ref"] as? String ?? ""
-                    return shown(t) { wv in centre(t, wv) { p, _ in
-                        NativeInput.click(wv, at: p) {
-                            js(t, "prepareType", ["ref": ref, "append": b("append")]) { v in
-                                let wasEmpty = (v as? [String: Any])?["empty"] as? Bool ?? true
-                                let after: () -> Void = {
-                                    let msg = "typed into \(ref) with the keyboard"
-                                    if b("submit") { NativeInput.press(wv, "Enter") { _ in settle(t, msg + " and pressed Enter", before: before) } }
-                                    else { done(.text(msg)) }
+                let plain: () -> Void = {
+                    if self.hands {
+                        let text = args["text"] as? String ?? "", ref = args["ref"] as? String ?? ""
+                        return shown(t) { wv in centre(t, wv) { p, _ in
+                            NativeInput.click(wv, at: p) {
+                                js(t, "prepareType", ["ref": ref, "append": b("append")]) { v in
+                                    let wasEmpty = (v as? [String: Any])?["empty"] as? Bool ?? true
+                                    let after: () -> Void = {
+                                        let msg = "typed into \(ref) with the keyboard"
+                                        if b("submit") { NativeInput.press(wv, "Enter") { _ in settle(t, msg + " and pressed Enter", before: before) } }
+                                        else { done(.text(msg)) }
+                                    }
+                                    if text.isEmpty && !b("append") && !wasEmpty { NativeInput.press(wv, "Backspace") { _ in after() } }
+                                    else { NativeInput.type(wv, text, done: after) }
                                 }
-                                if text.isEmpty && !b("append") && !wasEmpty { NativeInput.press(wv, "Backspace") { _ in after() } }
-                                else { NativeInput.type(wv, text, done: after) }
                             }
-                        }
-                    } }
+                        } }
+                    }
+                    js(t, "type", ["ref": args["ref"] as? String ?? "", "text": args["text"] as? String ?? "", "submit": b("submit"), "append": b("append")]) { v in
+                        if b("submit") { settle(t, (v as? String) ?? "typed", before: before) } else { done(.text((v as? String) ?? "typed")) }
+                    }
                 }
-                js(t, "type", ["ref": args["ref"] as? String ?? "", "text": args["text"] as? String ?? "", "submit": b("submit"), "append": b("append")]) { v in
-                    if b("submit") { settle(t, (v as? String) ?? "typed", before: before) } else { done(.text((v as? String) ?? "typed")) }
+                let ref = args["ref"] as? String ?? ""
+                guard !ref.isEmpty else { return plain() }
+                // Code editors (Monaco, CodeMirror, Ace) get the text pasted, exactly as written (see EditorPaste).
+                t.js("focusEditor", ["ref": ref]) { r in
+                    if case .success(let v) = r, let d = v as? [String: Any], d["editor"] as? Bool == true {
+                        return shown(t) { wv in EditorPaste.run(wv, t, ref: ref, text: args["text"] as? String ?? "", append: b("append"), info: d) { done(.text($0)) } }
+                    }
+                    plain()
                 }
             }
 

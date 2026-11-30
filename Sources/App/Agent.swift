@@ -134,6 +134,9 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
             export(c)
         case "reveal": NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: str("path"))])
         case "pick": pick(b["on"] as? Bool ?? true)
+        case "folder": chooseFolder()
+        case "unfolder": setFolders(runner.folders.filter { $0 != str("path") })
+        case "terminal": continueInTerminal()
         case "unpick": if let i = b["index"] as? Int, pointed.indices.contains(i) { pointed.remove(at: i) }
         case "history": emit(["type": "history", "items": ChatHistory.list().map { $0.summary }, "current": chat.id])
         case "load": load(str("id"))
@@ -150,6 +153,11 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
 
     // Links in answers open as browser tabs.
     func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        // A file or folder dropped on the panel: put its path in the message instead of opening it.
+        if let u = a.request.url, u.isFileURL {
+            emit(["type": "insert", "text": u.path.contains(" ") ? "\"\(u.path)\"" : u.path])
+            return decisionHandler(.cancel)
+        }
         if a.navigationType == .linkActivated, let u = a.request.url, u.scheme != "tern" {
             browser?.openTab(u, background: false, after: browser?.current)
             return decisionHandler(.cancel)
@@ -159,7 +167,62 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
 
     // MARK: chat + history
 
-    private func newChat() { runner.reset(); chat = ChatRecord(); answer = nil; pointed = []; tabChanged() }
+    private func newChat() { runner.reset(); chat = ChatRecord(); answer = nil; pointed = []; tabChanged(); emit(["type": "folders", "list": []]) }
+
+    // MARK: folders on this Mac, Terminal
+
+    private func setFolders(_ list: [String]) {
+        runner.folders = list
+        chat.folders = list.isEmpty ? nil : list
+        emit(["type": "folders", "list": list])
+        if !chat.messages.isEmpty { saveChat() }
+    }
+
+    /// Folders named in a message become readable for the rest of the chat.
+    private func noteFolders(in text: String) {
+        let fm = FileManager.default
+        let found = AgentTools.folders(in: text, home: fm.homeDirectoryForCurrentUser.path) { p in
+            var d: ObjCBool = false
+            return fm.fileExists(atPath: p, isDirectory: &d) ? (d.boolValue ? "dir" : "file") : nil
+        }.filter { !runner.folders.contains($0) }
+        guard !found.isEmpty else { return }
+        setFolders(runner.folders + found)
+    }
+
+    private func chooseFolder() {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true; p.canChooseFiles = false; p.allowsMultipleSelection = true
+        p.message = "Choose folders the AI may read (for example a code project)"
+        p.prompt = "Share with AI"
+        guard let w = window else { return }
+        p.beginSheetModal(for: w) { r in
+            guard r == .OK else { return }
+            let add = p.urls.map { $0.path }.filter { !self.runner.folders.contains($0) }
+            if !add.isEmpty { self.setFolders(self.runner.folders + add) }
+        }
+    }
+
+    /// Opens this chat's Claude Code session in Terminal (`claude --resume`), with Tern's tools and the same folders.
+    private func continueInTerminal() {
+        guard let sid = runner.sessionId ?? chat.sessionId else { return emit(["type": "toast", "text": "Send a message first — then this chat can continue in Terminal."]) }
+        let dir = Store.shared.dir.appendingPathComponent("agent")
+        let cfg = dir.appendingPathComponent("mcp.json")
+        let cmd = AgentTools.resumeCommand(dir: dir.path, session: sid, mcpConfig: FileManager.default.fileExists(atPath: cfg.path) ? cfg.path : nil, folders: runner.folders)
+        let f = dir.appendingPathComponent("continue-in-terminal.command")
+        let script = "#!/bin/zsh -l\n# Continue a Tern agent chat in Claude Code. Tern's tools work while Tern is open.\nclear\n\(cmd)\n"
+        do {
+            try script.write(to: f, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: f.path)
+        } catch { return emit(["type": "toast", "text": "Could not write the Terminal script: \(error.localizedDescription)"]) }
+        let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
+        NSWorkspace.shared.open([f], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration()) { _, err in
+            DispatchQueue.main.async {
+                if let e = err { self.emit(["type": "toast", "text": "Could not open Terminal: \(e.localizedDescription)"]) }
+                else { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(cmd, forType: .string)
+                       self.emit(["type": "toast", "text": "Opened in Terminal (the command is also on the clipboard)."]) }
+            }
+        }
+    }
 
     private func startTurn(_ text: String, act: Bool) {
         let t = browser?.current
@@ -199,12 +262,13 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         runner.reset()
         chat = c; answer = nil; pointed = []
         runner.sessionId = c.sessionId
+        runner.folders = c.folders ?? []
         let msgs: [[String: Any]] = c.messages.map { m in
             var d: [String: Any] = ["role": m.role, "text": m.text, "tools": m.tools]
             if let x = m.model { d["model"] = x }; if let x = m.tokens { d["tokens"] = x }; if let x = m.cost { d["cost"] = x }; if m.act == true { d["act"] = true }
             return d
         }
-        emit(["type": "restore", "messages": msgs, "title": c.title])
+        emit(["type": "restore", "messages": msgs, "title": c.title, "folders": c.folders ?? []])
         tabChanged()
     }
 
@@ -294,6 +358,15 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         guard let app = browser?.app else { return }
         let t = browser?.current
         startTurn(text, act: act)
+        if AgentTools.isSlashCommand(text) {
+            // Claude Code commands (/compact, /context, /usage, /mcp…) must be the whole prompt.
+            return app.ensureMCP { [weak self] err in
+                guard let self = self else { return }
+                if let e = err { return self.emit(["type": "error", "message": "Tern's tool server could not start: \(e)"]) }
+                self.runner.run(text.trimmingCharacters(in: .whitespacesAndNewlines), raw: true, page: nil, tab: nil, port: app.mcpPort, token: app.agentToken)
+            }
+        }
+        noteFolders(in: text)
         if act && !Store.shared.settings.agentCanAct {
             return emit(["type": "error", "message": "The agent may not click or type on pages. Turn on “Agent may click and type on pages” in Settings → AI."])
         }
@@ -376,7 +449,7 @@ final class AgentRunner {
     private var stderr = ""
     private var sawText = false
 
-    func reset() { stop(); sessionId = nil; lastAttached = nil }
+    func reset() { stop(); sessionId = nil; lastAttached = nil; folders = []; contextTokens = 0; lastWindow = nil }
 
     func stop() {
         if let p = proc, p.isRunning { p.terminate(); events?(["type": "done", "stopped": true]) }
@@ -404,7 +477,28 @@ final class AgentRunner {
     Never type passwords or payment details; ask the user to do that.
     """
 
-    func run(_ text: String, page: String?, tab: Tab?, port: Int, token: String) {
+    /// Folders on this computer the agent may read (and edit / run commands in, per Settings → Agent).
+    var folders: [String] = []
+    /// What the last session start reported, for the panel ("/" menu, MCP status).
+    var slashCommands: [String] = []
+    private var contextTokens = 0, outputTokens = 0
+    private var compacted: (Int, Int)?
+    private var lastWindow: Int?
+
+    static func filesNote(_ folders: [String]) -> String {
+        let mode = Store.shared.settings.agentFiles
+        var s = ""
+        if !folders.isEmpty {
+            s += " Folders on the user's computer you may read with Read / Glob / Grep: " + folders.joined(separator: ", ") + ". Use them to understand the user's code when asked."
+        }
+        if mode == "write" { s += " You may also create and edit files there (Edit / Write)." }
+        if mode == "full" { s += " You may also create and edit files and run terminal commands (Bash); be careful, and say what you ran." }
+        s += " To copy code from a git web page (GitLab / GitHub), read the raw file (GitLab: /-/raw/<branch>/<path>, GitHub: raw.githubusercontent.com) instead of the rendered page; " +
+             "to put code into a web code editor (Monaco, CodeMirror, Ace — e.g. GitLab's new-file editor), use `type` on the editor: it pastes the text exactly, keeping indentation."
+        return s
+    }
+
+    func run(_ text: String, raw: Bool = false, page: String?, tab: Tab?, port: Int, token: String) {
         stop()
         guard let bin = Shell.claudeBinary() else {
             events?(["type": "error", "message": "Claude Code (the `claude` command) is not installed. Install it from claude.com/claude-code, run `claude` once in Terminal to sign in, then try again."])
@@ -413,20 +507,28 @@ final class AgentRunner {
         let dir = Store.shared.dir.appendingPathComponent("agent")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let cfg = dir.appendingPathComponent("mcp.json")
-        let mcp: [String: Any] = ["mcpServers": ["tern": ["type": "http", "url": "http://127.0.0.1:\(port)/mcp", "headers": ["Authorization": "Bearer \(token)"]]]]
-        try? MCPDispatcher.encode(mcp).write(to: cfg, options: .atomic)
+        var servers: [String: Any] = ["tern": ["type": "http", "url": "http://127.0.0.1:\(port)/mcp", "headers": ["Authorization": "Bearer \(token)"]]]
+        var allow = ["mcp__tern"]
+        for (name, conf) in AgentServers.enabled(folders: folders) where name != "tern" {
+            servers[name] = conf
+            allow.append("mcp__" + name)
+        }
+        try? MCPDispatcher.encode(["mcpServers": servers]).write(to: cfg, options: .atomic)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cfg.path)
 
         var args = ["-p", "--output-format", "stream-json", "--include-partial-messages", "--verbose",
-                    "--strict-mcp-config", "--mcp-config", cfg.path, "--allowedTools", "mcp__tern", "--tools", "",
-                    "--setting-sources", "", "--append-system-prompt", AgentRunner.system + AgentPrompt.userRules(Store.shared.settings.agentInstructions)]
+                    "--strict-mcp-config", "--mcp-config", cfg.path]
+            + AgentTools.cliArgs(files: Store.shared.settings.agentFiles, folders: folders, allow: allow)
+            + ["--setting-sources", "", "--append-system-prompt", AgentRunner.system + AgentRunner.filesNote(folders) + AgentPrompt.userRules(Store.shared.settings.agentInstructions)]
         let model = Store.shared.settings.agentModel
         if !model.isEmpty { args += ["--model", model] }
         if let s = sessionId { args += ["--resume", s] }
 
         var prompt = ""
-        if let p = page { prompt += p + "\n\n" }
-        if let t = tab { prompt += "(Current tab: \(t.id) · \(t.displayTitle) · \(t.url?.absoluteString ?? ""))\n\n" }
+        if !raw {
+            if let p = page { prompt += p + "\n\n" }
+            if let t = tab { prompt += "(Current tab: \(t.id) · \(t.displayTitle) · \(t.url?.absoluteString ?? ""))\n\n" }
+        }
         prompt += text
 
         let p = Process()
@@ -439,7 +541,7 @@ final class AgentRunner {
         p.environment = env
         let inP = Pipe(), outP = Pipe(), errP = Pipe()
         p.standardInput = inP; p.standardOutput = outP; p.standardError = errP
-        buf = Data(); gotResult = false; stderr = ""; sawText = false; self.model = nil
+        buf = Data(); gotResult = false; stderr = ""; sawText = false; self.model = nil; compacted = nil; outputTokens = 0
         outP.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData
             if d.isEmpty { h.readabilityHandler = nil; return }
@@ -526,7 +628,20 @@ final class AgentRunner {
         switch j["type"] as? String ?? "" {
         case "system":
             if let s = j["session_id"] as? String { sessionId = s }
-            if let m = j["model"] as? String, !m.isEmpty { model = m; events?(["type": "model", "model": m]) }
+            switch j["subtype"] as? String ?? "" {
+            case "init":
+                if let m = j["model"] as? String, !m.isEmpty { model = m; events?(["type": "model", "model": m]) }
+                if let c = j["slash_commands"] as? [String] { slashCommands = c; events?(["type": "commands", "list": c]) }
+                if let sv = j["mcp_servers"] as? [[String: Any]] {
+                    let bad = sv.filter { ($0["status"] as? String) == "failed" }.compactMap { $0["name"] as? String }
+                    if !bad.isEmpty { events?(["type": "notice", "text": "MCP server not connected: " + bad.joined(separator: ", ") + " (see Settings → Agent)"]) }
+                }
+            case "status":
+                if (j["status"] as? String) == "compacting" { events?(["type": "tool", "name": "compacting the conversation…", "input": ""]) }
+            case "compact_boundary":
+                if let m = j["compact_metadata"] as? [String: Any] { compacted = ((m["pre_tokens"] as? Int) ?? 0, (m["post_tokens"] as? Int) ?? 0) }
+            default: break
+            }
         case "stream_event":
             guard let ev = j["event"] as? [String: Any] else { return }
             let t = ev["type"] as? String ?? ""
@@ -537,6 +652,11 @@ final class AgentRunner {
             }
         case "assistant":
             guard let msg = j["message"] as? [String: Any], let content = msg["content"] as? [[String: Any]] else { return }
+            // How full the context window is: what the latest request sent plus what it wrote.
+            if let u = msg["usage"] as? [String: Any], (msg["model"] as? String) != "<synthetic>" {
+                let ctx = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"].reduce(0) { $0 + ((u[$1] as? Int) ?? 0) }
+                if ctx > 0 { contextTokens = ctx }
+            }
             for c in content where c["type"] as? String == "tool_use" {
                 let name = (c["name"] as? String ?? "").replacingOccurrences(of: "mcp__tern__", with: "")
                 let input = c["input"] as? [String: Any] ?? [:]
@@ -549,15 +669,25 @@ final class AgentRunner {
             if (j["is_error"] as? Bool) == true {
                 events?(["type": "error", "message": AgentRunner.explain((j["result"] as? String) ?? "error")])
             } else {
-                if !sawText, let r = j["result"] as? String { events?(["type": "delta", "text": r]) }
+                if !sawText, let r = j["result"] as? String, !r.isEmpty { events?(["type": "delta", "text": r]) }
+                if let (a, b) = compacted {
+                    events?(["type": "delta", "text": "Compacted the conversation: \(AgentTools.short(a)) → \(AgentTools.short(b)) tokens."])
+                    contextTokens = b
+                } else if !sawText, (j["result"] as? String ?? "").isEmpty, let c = j["local_command"] as? String {
+                    events?(["type": "delta", "text": "Done: /\(c)"])
+                }
                 var e: [String: Any] = ["type": "done"]
                 if model == nil, let mu = j["modelUsage"] as? [String: Any] { model = AgentRunner.mainModel(Array(mu.keys)) }
                 if let m = model { e["model"] = m; onModel?(m) }
                 if let c = j["total_cost_usd"] as? Double { e["cost"] = c }
-                if let u = j["usage"] as? [String: Any] {
-                    var n = 0
-                    for k in ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"] { n += (u[k] as? Int) ?? 0 }
-                    e["tokens"] = n
+                // The context used after this turn (not the sum over every request in it, which counted the same cached
+                // prompt again for each tool call), out of the model's context window.
+                if j["local_command"] == nil || compacted != nil, contextTokens > 0 {
+                    e["tokens"] = contextTokens
+                    if let mu = j["modelUsage"] as? [String: Any], let m = model ?? AgentRunner.mainModel(Array(mu.keys)),
+                       let w = (mu[m] as? [String: Any])?["contextWindow"] as? Int { e["window"] = w }
+                    else if let w = lastWindow { e["window"] = w }
+                    if let w = e["window"] as? Int { lastWindow = w }
                 }
                 events?(e)
             }

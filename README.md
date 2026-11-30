@@ -103,7 +103,12 @@ Edge has the best vertical tabs, but it's Chromium: a large app that uses more m
 - **History** 🕘 keeps every chat (not private windows); open one to carry on where you left off.
 - **Export .md**: save the whole chat, or one answer, as Markdown in Downloads.
 - **Real models**: the menu shows the model behind each alias (Opus 5.5, Sonnet 5.5…). “Check which models work” asks each one a one-word question and marks the ones your account can't use. Each answer shows which model wrote it.
-- It runs on your **Claude Code CLI login** (the same way as [Kestrel](https://github.com/pucksaeroi-beep/kestrel)), so it needs no API key.
+- It runs on your **Claude Code CLI login** (the same way as [Kestrel](https://github.com/pucksaeroi-beep/kestrel)), so it needs no API key. Each message is one `claude -p` turn that resumes the same Claude Code session, so Claude Code's auto-compact works as usual.
+- **Claude Code commands**: type `/` for the list. `/compact`, `/context`, `/usage`, `/mcp` and the others run in this chat's session; `/clear` starts a new chat. Under each answer, **“32k / 1M context”** shows how full the context window is now.
+- **⌘ Continue in Terminal** (button at the top): opens this chat's session in Terminal with `claude --resume`, with Tern's tools and the same folders.
+- **📁 Your code as context**: paste or drop a folder (or file) path into the chat, or press the folder button. The AI may then read that folder with Claude Code's Read / Glob / Grep for the rest of the chat. **Settings → Agent → Files & terminal** also lets it edit files there, or edit and run terminal commands.
+- **More MCP servers**: Settings → Agent can give the agent your Claude Code MCP servers (`~/.claude.json`, e.g. filesystem) and servers you list in `servers.json` (stdio or http, the same format as Claude Code). **Add Pelican** connects [Pelican](https://github.com/pucksaeroi-beep/pelican)'s database MCP server with its token.
+- **Code editors**: `type` pastes into Monaco, CodeMirror and Ace editors (e.g. GitLab's new-file editor), so copied code keeps its indentation.
 
 </td></tr>
 </table>
@@ -163,7 +168,7 @@ The tools come in three levels:
 | ⌘N / ⇧⌘N | New window / private window | ⌘L | Address bar |
 | ⌃Tab · ⌘1…9 | Next tab · go to tab | ⌥⌘S | Collapse tabs |
 | ⌘D · ⇧⌘B | Favorite · favorites bar | ⌘Y | History |
-| ⌘F · ⌘G | Find (highlights every match, works on sites that block text selection, e.g. Jenkins) · next match | ⌘+ ⌘− ⌘0 | Zoom (remembered per site) |
+| ⌘F · ⌘G | Find (highlights every match, also across styled parts of a name, on sites that block text selection, e.g. Jenkins) · next match | ⌘+ ⌘− ⌘0 | Zoom (remembered per site) |
 | ⇧⌘A | Agent panel | ⇧⌘E · ⌥⇧⌘C | Export / copy Markdown |
 | ⌥⌘4 · ⌥⌘5 | Screenshot · full page | ⌥⌘6 · ⌥⌘7 · ⌥⌘8 | Record tab · scroll · screen |
 | ⌥⌘P · ⌥⌘O | Passwords · authenticator codes | ⌥⌘I | Web Inspector |
@@ -217,7 +222,8 @@ Sources/App/          AppKit app
   Bars.swift          Favorites bar (drag to sort), infobar, find bar (CSS highlights)
   FavoritesUI.swift   Star popover (folder picker), Manage Favorites window
   Capture.swift       Screenshots, full-page stitching, tab/scroll recorder (AVAssetWriter), screen recorder
-  Agent.swift         Agent panel (resize, history, export, pointing) + `claude -p` runner (stream-json)
+  Agent.swift         Agent panel (resize, history, export, pointing, folders, Terminal) + `claude -p` runner (stream-json)
+  AgentServers.swift  Extra MCP servers for the agent (Claude Code config, servers.json, Pelican)
   Scripts.swift       Automation scripts: storage, schedule, run in pages
   Automation.swift    MCP tool implementations
   Input.swift         Mouse & keyboard mode: real mouse, wheel and key events into a tab, screenshot grid
@@ -263,6 +269,11 @@ Tests/main.swift      Test runner (`make test`)
   - ลากขอบซ้ายเพื่อขยายแผงได้ (ดับเบิลคลิกเพื่อสลับเป็นแบบกว้าง) ตารางเลื่อนซ้ายขวาได้ในกรอบของตัวเอง
   - มี History เก็บทุกแชท, Export เป็น .md ได้ทั้งแชทหรือทีละคำตอบ
   - เมนู model แสดงรุ่นจริง (Opus 5.5, Sonnet 5.5…) และเช็คได้ว่าบัญชีใช้รุ่นไหนได้บ้าง
+  - ทำงานผ่าน `claude` CLI ทุกข้อความต่อ session เดิมของ Claude Code จึง auto-compact ตามปกติ พิมพ์ `/` เพื่อดูคำสั่ง (`/compact`, `/context`, `/usage`, `/mcp` …) และใต้คำตอบจะบอกว่าใช้ context ไปเท่าไหร่ เช่น “32k / 1M context”
+  - ปุ่ม **Continue in Terminal** เปิดแชทนี้ต่อใน Terminal ด้วย `claude --resume`
+  - **📁 ให้ AI อ่านโค้ดในเครื่อง**: วาง path ของโฟลเดอร์หรือไฟล์ลงในแชท (หรือลากโฟลเดอร์มาวาง หรือกดปุ่มรูปโฟลเดอร์) AI จะอ่านโฟลเดอร์นั้นได้ตลอดแชท ถ้าจะให้แก้ไฟล์หรือรันคำสั่ง terminal ได้ด้วย ตั้งที่ Settings → Agent → Files & terminal
+  - **ต่อ MCP อื่นได้**: Settings → Agent เลือกใช้ MCP ที่ตั้งไว้ใน Claude Code (`~/.claude.json` เช่น filesystem) หรือเพิ่มเองใน `servers.json` และปุ่ม **Add Pelican** ต่อฐานข้อมูลผ่าน Pelican ได้ทันที
+  - ช่องเขียนโค้ดบนเว็บ (Monaco / CodeMirror / Ace เช่นหน้า New file ของ GitLab) AI วางโค้ดได้ตรงตามต้นฉบับ
 - **⚡ Automation scripts**: ให้ AI เขียน script ให้ได้ เช่น “เว็บนี้ logout ทุก 15 นาที เขียน script ให้ login ใหม่อัตโนมัติ” script จะถูกบันทึกแบบปิดไว้ก่อน กด Run now เพื่อลอง แล้วเปิดสวิตช์ทิ้งไว้ได้ ส่วนรหัสผ่านใช้ที่ Tern บันทึกไว้ AI และ script จึงไม่เห็นรหัสผ่าน
 - **MCP ในตัว** สำหรับ AI: ปิดไว้เป็นค่าเริ่มต้น เปิดได้ใน Settings → AI & MCP
   - ใช้ token และกำหนดสิทธิ์ได้ (Read หรือ Read & control) และตั้งให้ถามก่อนทุก action ได้

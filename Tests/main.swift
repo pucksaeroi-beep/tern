@@ -368,5 +368,32 @@ test("certificate exceptions are tied to one certificate") {
     d.removePersistentDomain(forName: "tern.tests.certs")
 }
 
+
+test("agent: slash commands, folders in messages, CLI tool args, MCP servers") {
+    for c in ["/compact", " /context ", "/usage", "/mcp reconnect", "/review-pr 12"] { check(AgentTools.isSlashCommand(c), "slash \(c)") }
+    for c in ["/Users/me/code", "hello /compact", "/", "//x", "what is /etc/hosts?"] { check(!AgentTools.isSlashCommand(c), "not slash \(c)") }
+    let disk = ["/Users/me/code/app": "dir", "/Users/me/code/app/src/main.swift": "file", "/Users/me/My Project": "dir", "/Users/me": "dir"]
+    let k = { (p: String) in disk[p] }
+    eq(AgentTools.folders(in: "look at /Users/me/code/app, please", home: "/Users/me", kind: k), ["/Users/me/code/app"])
+    eq(AgentTools.folders(in: "explain ~/code/app/src/main.swift.", home: "/Users/me", kind: k), ["/Users/me/code/app/src"])
+    eq(AgentTools.folders(in: "folder \"/Users/me/My Project\" and `~/code/app/`", home: "/Users/me", kind: k), ["/Users/me/My Project", "/Users/me/code/app"])
+    eq(AgentTools.folders(in: "my home ~ or / or /nope/x or https://x.test/a/b", home: "/Users/me", kind: k), [])
+    eq(AgentTools.cliArgs(files: "off", folders: []), ["--tools", ""])
+    eq(AgentTools.cliArgs(files: "off", folders: ["/p"]), ["--tools", "Read,Glob,Grep", "--add-dir", "/p"])
+    eq(AgentTools.cliArgs(files: "write", folders: []), ["--tools", "Read,Glob,Grep,Edit,Write", "--permission-mode", "acceptEdits"])
+    eq(AgentTools.cliArgs(files: "full", folders: ["/p"], allow: ["mcp__tern", "mcp__fs"]), ["--tools", "Read,Glob,Grep,Edit,Write,Bash", "--add-dir", "/p", "--allowedTools", "mcp__tern,mcp__fs,Bash", "--permission-mode", "acceptEdits"])
+    eq(AgentTools.cliArgs(files: "off", folders: [], allow: ["mcp__tern"]), ["--tools", "", "--allowedTools", "mcp__tern"])
+    let cj = #"{"mcpServers":{"fs":{"command":"npx","args":["x"]},"pelican":{"type":"http","url":"http://127.0.0.1:7429/mcp"}},"projects":{"/p":{"mcpServers":{"local1":{"command":"a"},"fs":{"command":"other"}}}}}"#
+    let sv = AgentTools.claudeServers(Data(cj.utf8), folders: ["/p", "/q"])
+    eq(sv.keys.sorted(), ["fs", "local1", "pelican"]); eq(sv["fs"]?["command"] as? String, "npx")
+    eq(AgentTools.claudeServers(Data("nope".utf8)).count, 0)
+    eq(AgentTools.safeName("my server.v2"), "my_server_v2")
+    eq(AgentTools.short(950), "950"); eq(AgentTools.short(32_400), "32.4k"); eq(AgentTools.short(1_000_000), "1M"); eq(AgentTools.short(200_000), "200k")
+    eq(AgentTools.resumeCommand(dir: "/a b", session: "s1", mcpConfig: "/c.json", folders: ["/it's"]),
+       "cd '/a b' && claude --resume 's1' --mcp-config '/c.json' --add-dir '/it'\\''s'")
+    let old = try! JSONDecoder().decode(ChatRecord.self, from: Data(#"{"id":"x","title":"t","url":"","host":"","created":0,"updated":0,"messages":[]}"#.utf8))
+    check(old.folders == nil, "old chats decode")
+}
+
 print("\n\(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

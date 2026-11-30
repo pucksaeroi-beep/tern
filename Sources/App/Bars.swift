@@ -378,19 +378,45 @@ final class FindBar: NSView, NSSearchFieldDelegate {
     const roots = [document];
     const stale = st.ranges.some((r) => !r.startContainer.isConnected);
     if (restart || stale || q !== st.q) {
+      // Text is joined across inline elements (<b>dev</b><span>_aop01</span> reads "dev_aop01"); a new block
+      // (table cell, div, li…) starts a new line, so matches never run from one cell into the next.
       const l = q.toLowerCase(), ranges = [];
       const skip = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TEXTAREA|SELECT|OPTION)$/;
+      const disp = new Map();
+      const blockOf = (el) => {
+        for (let e = el; e; e = e.parentElement) {
+          let d = disp.get(e);
+          if (d === undefined) { d = getComputedStyle(e).display; disp.set(e, d); }
+          if (!d.startsWith('inline') && d !== 'contents') return e;
+        }
+        return null;
+      };
       const scan = (root) => {
         if (!root.adoptedStyleSheets.includes(st.sheet)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, st.sheet];
+        let text = '', segs = [], last = null;
         const w = document.createTreeWalker(root.body || root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-        for (let n = w.nextNode(); n && ranges.length < 5000; n = w.nextNode()) {
-          if (n.nodeType === 1) { if (n.shadowRoot) scan(n.shadowRoot); continue; }
-          const p = n.parentElement;
-          if (!p || skip.test(p.tagName) || !p.getClientRects().length) continue;
-          const t = n.data.toLowerCase();
-          for (let i = t.indexOf(l); i >= 0; i = t.indexOf(l, i + l.length)) {
-            const r = new Range(); r.setStart(n, i); r.setEnd(n, i + q.length); ranges.push(r);
+        for (let n = w.nextNode(); n; n = w.nextNode()) {
+          if (n.nodeType === 1) {
+            if (n.shadowRoot) scan(n.shadowRoot);
+            if (n.tagName === 'BR' || n.tagName === 'IMG') text += '\\n';
+            continue;
           }
+          const p = n.parentElement;
+          if (!p || skip.test(p.tagName) || !n.data || !p.getClientRects().length) continue;
+          const b = blockOf(p);
+          if (b !== last) { text += '\\n'; last = b; }
+          segs.push([n, text.length]);
+          text += n.data;
+        }
+        const t = text.toLowerCase();
+        // the text node holding position i (binary search over segment starts)
+        const at = (i) => { let lo = 0, hi = segs.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (segs[m][1] <= i) lo = m; else hi = m - 1; } return segs[lo]; };
+        for (let i = t.indexOf(l); i >= 0 && ranges.length < 5000; i = t.indexOf(l, i + l.length)) {
+          const a = at(i), z = at(i + l.length - 1);
+          const r = new Range();
+          r.setStart(a[0], i - a[1]);
+          r.setEnd(z[0], Math.min(i + l.length - z[1], z[0].data.length));
+          ranges.push(r);
         }
       };
       scan(document);

@@ -219,3 +219,44 @@ extension Snap {
         return ctx.makeImage() ?? img
     }
 }
+
+/// Puts text into a web code editor (Monaco, CodeMirror, Ace) the way a person would: focus it, select all
+/// (unless appending), and paste. A real paste keeps indentation and brackets as written, where typing would
+/// be auto-indented and auto-closed. The user's clipboard is put back afterwards.
+enum EditorPaste {
+    static func run(_ wv: WKWebView, _ t: Tab, ref: String, text: String, append: Bool, info: [String: Any], done: @escaping (String) -> Void) {
+        let kind = info["kind"] as? String ?? "code"
+        let pb = NSPasteboard.general
+        let saved = pb.pasteboardItems?.compactMap { item -> NSPasteboardItem? in
+            let copy = NSPasteboardItem()
+            for ty in item.types { if let d = item.data(forType: ty) { copy.setData(d, forType: ty) } }
+            return copy
+        } ?? []
+        let paste = {
+            pb.clearContents(); pb.setString(text, forType: .string)
+            NativeInput.focus(wv)
+            NSApp.sendAction(#selector(NSText.paste(_:)), to: wv, from: nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                pb.clearContents(); if !saved.isEmpty { pb.writeObjects(saved) }
+                t.js("editorText", ["ref": ref]) { r in
+                    let now = ((try? r.get()) as? String ?? "").replacingOccurrences(of: "\u{00a0}", with: " ")
+                    let first = text.split(separator: "\n").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+                    let lines = text.split(separator: "\n", omittingEmptySubsequences: false).count
+                    if first.isEmpty || now.contains(first.prefix(40)) { done("pasted \(lines) line\(lines == 1 ? "" : "s") into the \(kind) editor \(ref)") }
+                    else { done("pasted into the \(kind) editor \(ref), but its visible text doesn't show the first line yet — check with a screenshot") }
+                }
+            }
+        }
+        let afterFocus = {
+            NativeInput.focus(wv)
+            if append { NativeInput.press(wv, "Meta+ArrowDown") { _ in NativeInput.press(wv, "End") { _ in paste() } } }
+            else { NativeInput.press(wv, "Meta+a") { _ in paste() } }
+        }
+        // Click into the editor when focusing it from script did not take.
+        if info["focused"] as? Bool == true { afterFocus() }
+        else if let x = info["x"] as? Double, let y = info["y"] as? Double {
+            let k = Double(wv.bounds.width) / max(1, info["vw"] as? Double ?? Double(wv.bounds.width))
+            NativeInput.click(wv, at: CGPoint(x: x * k, y: y * k)) { afterFocus() }
+        } else { afterFocus() }
+    }
+}

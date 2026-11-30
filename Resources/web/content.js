@@ -109,7 +109,15 @@
     if (!isTop) return;
     const links = [...document.querySelectorAll('link[rel~="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"]')];
     const best = links.sort((a, b) => (parseInt(b.sizes?.value) || 16) - (parseInt(a.sizes?.value) || 16)).find((l) => !/\.svg/.test(l.href) && (parseInt(l.sizes?.value) || 16) <= 64) || links[0];
-    post({ type: 'icon', href: best ? best.href : new URL('/favicon.ico', location.href).href });
+    const href = best ? best.href : new URL('/favicon.ico', location.href).href;
+    // Fetch it here, with the page's own connection: internal sites with a company certificate (or behind a login)
+    // fail when Tern downloads the icon by itself, and showed a letter instead.
+    fetch(href, { credentials: 'include' }).then((r) => (r.ok ? r.blob() : null)).then((b) => {
+      if (!b || b.size > 512 * 1024 || !/^image\//.test(b.type || 'image/')) return post({ type: 'icon', href });
+      const fr = new FileReader();
+      fr.onload = () => post({ type: 'icon', href, data: String(fr.result) });
+      fr.readAsDataURL(b);
+    }).catch(() => post({ type: 'icon', href }));
   };
   window.addEventListener('load', () => setTimeout(icon, 300));
 
@@ -263,6 +271,30 @@
     keyEv(el, key, 'keydown'); keyEv(el, key, 'keypress'); keyEv(el, key, 'keyup');
     if (key === 'Enter' && el.form && el.tagName === 'INPUT') el.form.requestSubmit ? el.form.requestSubmit() : el.form.submit();
     return `pressed ${key}`;
+  }
+
+  // Code editors (GitLab / GitHub file editors, Monaco, CodeMirror, Ace) keep their text in their own model, not in a
+  // field: setting a value does nothing and typing gets auto-indented. Tern pastes into them instead (see Automation).
+  const EDITOR = '.monaco-editor, .cm-editor, .CodeMirror, .ace_editor';
+  const editorOf = (el) => el.closest(EDITOR) || (el.querySelector && el.querySelector(EDITOR));
+  function editorInput(ed) {
+    return ed.querySelector('.native-edit-context, textarea.inputarea, .inputarea, .cm-content, .CodeMirror textarea, .ace_text-input, textarea, [contenteditable="true"]') || ed;
+  }
+  function focusEditor({ ref }) {
+    const el = byRef(ref), ed = editorOf(el);
+    if (!ed) return { editor: false };
+    ed.scrollIntoView({ block: 'center' });
+    const box = ed.getBoundingClientRect();
+    const inp = editorInput(ed);
+    inp.focus();
+    const kind = ed.matches('.monaco-editor') ? 'Monaco' : ed.matches('.cm-editor') ? 'CodeMirror 6' : ed.matches('.CodeMirror') ? 'CodeMirror' : 'Ace';
+    const text = ed.matches('.CodeMirror') && ed.CodeMirror ? ed.CodeMirror.getValue() : (ed.querySelector('.view-lines, .cm-content, .CodeMirror-code, .ace_text-layer') || ed).innerText;
+    return { editor: true, kind, focused: document.activeElement === inp || ed.contains(document.activeElement), x: box.left + 40, y: box.top + 20, vw: innerWidth, empty: !text.trim() };
+  }
+  function editorText({ ref }) {
+    const ed = editorOf(byRef(ref));
+    if (!ed) return '';
+    return (ed.querySelector('.view-lines, .cm-content, .CodeMirror-code, .ace_text-layer') || ed).innerText;
   }
 
   function type({ ref, text, submit, append }) {
@@ -540,5 +572,5 @@
     return t;
   }
 
-  window.__tern = { pick, elementInfo, kit, fill, fillOTP, rectOf, at, prepareType, snapshot, find, click, type, select, press, scroll, waitFor, markdown, pageMetrics, hideFixed, prepareCapture, scan };
+  window.__tern = { pick, elementInfo, kit, fill, fillOTP, rectOf, at, prepareType, focusEditor, editorText, snapshot, find, click, type, select, press, scroll, waitFor, markdown, pageMetrics, hideFixed, prepareCapture, scan };
 })();

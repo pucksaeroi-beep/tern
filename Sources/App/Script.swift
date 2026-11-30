@@ -73,6 +73,7 @@ final class ScriptRunner {
         case "auth": app.showAuthenticator()
         case "settings": app.showSettings()
         case "settings-ai": app.showAISettings()
+        case "settings-agent": app.showSettings(); app.settingsTab("Agent")
         case "find": w?.showFind(); if let q = s["text"] as? String { w?.findBar?.field.stringValue = q; w?.findBar?.search() }
         case "codes": w?.showCodes(nil)
         case "collapse": w?.toggleCollapse()

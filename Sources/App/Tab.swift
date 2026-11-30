@@ -165,7 +165,10 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
             playing = m["playing"] as? Bool ?? false
             owner?.tabChanged(self)
         case "icon":
-            if frame.isMainFrame, let h = m["href"] as? String, let u = URL(string: h) { Favicons.shared.fetch(u, for: url) }
+            if frame.isMainFrame, let h = m["href"] as? String, let u = URL(string: h) {
+                if let d = (m["data"] as? String).flatMap(Favicons.decodeDataURL), Favicons.shared.store(d, for: url) { return }
+                Favicons.shared.fetch(u, for: url)
+            }
         default: break
         }
     }

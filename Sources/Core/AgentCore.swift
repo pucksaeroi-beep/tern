@@ -24,6 +24,7 @@ public struct ChatRecord: Codable, Equatable {
     public var updated: Date
     public var sessionId: String?
     public var messages: [ChatMessage]
+    public var folders: [String]? = nil   // folders on this computer the agent may read (from paths in messages)
 
     public init(id: String = UUID().uuidString.lowercased(), url: String = "", host: String = "", now: Date = Date()) {
         self.id = id; self.title = ""; self.url = url; self.host = host; created = now; updated = now; messages = []
@@ -218,5 +219,89 @@ public struct UserScript: Codable, Equatable {
         case "load": return "on each page load"
         default: return "when you run it"
         }
+    }
+}
+
+
+// MARK: - Agent tools, folders, MCP servers and slash commands
+
+public enum AgentTools {
+    /// "/compact", "/context", "/usage", "/mcp"… go to Claude Code as they are (no page, notes or wrapper in front).
+    public static func isSlashCommand(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.hasPrefix("/"), t.count > 1 else { return false }
+        let word = t.dropFirst().prefix { !$0.isWhitespace }
+        return !word.isEmpty && !word.contains("/") && word.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == ":" }
+    }
+
+    /// Folders named in a message (absolute or ~/ paths, quoted or not). A file's folder counts too.
+    /// `kind` says what is on disk: "dir", "file" or nil. "/" and the home folder itself are ignored.
+    public static func folders(in text: String, home: String, kind: (String) -> String?) -> [String] {
+        var out: [String] = []
+        let pattern = #"(?:"([~/][^"\n]+)"|'([~/][^'\n]+)'|`([~/][^`\n]+)`|(?:^|[\s(\[])((?:~|/)[^\s"'`<>()\[\]]+))"#
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines]) else { return [] }
+        let ns = text as NSString
+        for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            guard let r = (1...4).map({ m.range(at: $0) }).first(where: { $0.location != NSNotFound }) else { continue }
+            var p = ns.substring(with: r).trimmingCharacters(in: .whitespaces)
+            while let c = p.last, ".,;:!?".contains(c) { p.removeLast() }
+            if p.hasPrefix("~") { p = home + p.dropFirst() }
+            guard p.hasPrefix("/") else { continue }
+            while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
+            var dir: String
+            switch kind(p) {
+            case "dir": dir = p
+            case "file": dir = (p as NSString).deletingLastPathComponent
+            default: continue
+            }
+            if dir == "/" || dir == home || dir.isEmpty { continue }
+            if !out.contains(dir) { out.append(dir) }
+        }
+        return out
+    }
+
+    /// Claude Code's built-in tools for the agent: none, or read / edit / terminal on the folders it was given.
+    public static func cliArgs(files: String, folders: [String], allow: [String] = []) -> [String] {
+        var tools: [String] = [], allowed = allow
+        let mode = folders.isEmpty && files == "off" ? "off" : (files == "off" ? "read" : files)
+        switch mode {
+        case "read": tools = ["Read", "Glob", "Grep"]
+        case "write": tools = ["Read", "Glob", "Grep", "Edit", "Write"]
+        case "full": tools = ["Read", "Glob", "Grep", "Edit", "Write", "Bash"]; allowed.append("Bash")
+        default: break
+        }
+        var a = ["--tools", tools.joined(separator: ",")]
+        for f in folders { a += ["--add-dir", f] }
+        if !allowed.isEmpty { a += ["--allowedTools", allowed.joined(separator: ",")] }
+        if mode == "write" || mode == "full" { a += ["--permission-mode", "acceptEdits"] }
+        return a
+    }
+
+    /// The user-scope MCP servers in Claude Code's ~/.claude.json (what `claude mcp add --scope user` writes),
+    /// plus the ones for the folders given (local / project scope).
+    public static func claudeServers(_ json: Data, folders: [String] = []) -> [String: [String: Any]] {
+        guard let j = try? JSONSerialization.jsonObject(with: json) as? [String: Any] else { return [:] }
+        var out = (j["mcpServers"] as? [String: [String: Any]]) ?? [:]
+        let projects = j["projects"] as? [String: [String: Any]] ?? [:]
+        for f in folders { for (k, v) in (projects[f]?["mcpServers"] as? [String: [String: Any]]) ?? [:] where out[k] == nil { out[k] = v } }
+        return out
+    }
+
+    /// Server names safe as MCP tool prefixes (mcp__<name>__tool).
+    public static func safeName(_ n: String) -> String { String(n.map { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" ? $0 : "_" }) }
+
+    /// "32k / 1M" style token counts.
+    public static func short(_ n: Int) -> String {
+        n >= 1_000_000 ? String(format: n % 1_000_000 == 0 ? "%.0fM" : "%.1fM", Double(n) / 1e6)
+            : n >= 1000 ? String(format: n >= 100_000 ? "%.0fk" : "%.1fk", Double(n) / 1000) : "\(n)"
+    }
+
+    /// A shell line that continues a chat's Claude Code session in Terminal.
+    public static func resumeCommand(dir: String, session: String, mcpConfig: String?, folders: [String]) -> String {
+        func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        var c = "cd \(q(dir)) && claude --resume \(q(session))"
+        if let m = mcpConfig { c += " --mcp-config \(q(m))" }
+        for f in folders { c += " --add-dir \(q(f))" }
+        return c
     }
 }

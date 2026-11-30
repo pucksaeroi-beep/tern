@@ -1,6 +1,8 @@
 // Package release/Tern.app as a DMG and publish it as a GitHub release (run via `make release`).
-// The app is signed ad-hoc (no Apple developer account), so on first launch macOS asks the user to
-// allow it once (see README → Download).
+// There is no Apple developer account, so on first launch macOS asks the user to allow it once
+// (see README → Download). Releases are signed with the self-signed "Local Mac Apps Code Signing"
+// identity from the owner's login keychain, not ad-hoc: macOS then knows every version as the same app
+// and doesn't ask for the "Tern Vault Key" keychain password again after an update.
 import { cpSync, rmSync, mkdirSync, existsSync, readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -17,7 +19,10 @@ mkdirSync(stage);
 const app = join(stage, `${name}.app`);
 cpSync(`release/${name}.app`, app, { recursive: true, verbatimSymlinks: true });
 symlinkSync('/Applications', join(stage, 'Applications'));
-run('codesign', ['--force', '--deep', '--sign', '-', app]);
+const identity = 'Local Mac Apps Code Signing';
+const ids = execFileSync('security', ['find-identity', '-p', 'codesigning'], { encoding: 'utf8' });
+if (!ids.includes(`"${identity}"`)) { console.error(`Code signing identity "${identity}" not found in the keychain`); process.exit(1); }
+run('codesign', ['--force', '--deep', '--sign', identity, app]);
 
 const dmg = join('release', `${name}-mac-arm64.dmg`);
 rmSync(dmg, { force: true });

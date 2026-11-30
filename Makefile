@@ -8,6 +8,10 @@ SWIFTC   := xcrun swiftc -sdk $(SDK) -target arm64-apple-macos11.3
 FLAGS    := -O -whole-module-optimization
 FRAMEWORKS := -framework AppKit -framework WebKit -framework AVFoundation -framework Network -framework LocalAuthentication -framework CoreImage -lsqlite3
 
+# Sign with the owner's self-signed identity when it exists, so the Keychain keeps trusting new builds;
+# anyone else building from source gets an ad-hoc signature.
+SIGN := $(shell security find-identity -p codesigning 2>/dev/null | grep -q '"Local Mac Apps Code Signing"' && echo "Local Mac Apps Code Signing" || echo -)
+
 CORE := $(wildcard Sources/Core/*.swift)
 APPSRC := $(wildcard Sources/App/*.swift)
 
@@ -23,7 +27,7 @@ $(BUNDLE): $(CORE) $(APPSRC) $(wildcard Resources/web/*) $(wildcard Resources/we
 	@sed 's/__VERSION__/$(VERSION)/g' Resources/Info.plist > $(BUNDLE)/Contents/Info.plist
 	@rm -rf $(BUNDLE)/Contents/Resources/web && cp -R Resources/web $(BUNDLE)/Contents/Resources/web
 	@cp build/icon.icns $(BUNDLE)/Contents/Resources/icon.icns
-	@codesign --force --deep --sign - $(BUNDLE) 2>/dev/null
+	@codesign --force --deep --sign "$(SIGN)" $(BUNDLE) 2>/dev/null
 	@echo "built $(BUNDLE) $(VERSION)"
 
 run: app

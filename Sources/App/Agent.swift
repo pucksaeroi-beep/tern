@@ -39,6 +39,7 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         runner.onModel = { [weak self] m in self?.noteModel(m) }
         NotificationCenter.default.addObserver(self, selector: #selector(sendScripts), name: .ternScripts, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged), name: .ternSettings, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(syncTerminal), name: NSApplication.didBecomeActiveNotification, object: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -139,7 +140,7 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         case "terminal": continueInTerminal()
         case "unpick": if let i = b["index"] as? Int, pointed.indices.contains(i) { pointed.remove(at: i) }
         case "history": emit(["type": "history", "items": ChatHistory.list().map { $0.summary }, "current": chat.id])
-        case "load": load(str("id"))
+        case "load": load(str("id")); syncTerminal()
         case "deleteChat": ChatHistory.delete(str("id")); emit(["type": "history", "items": ChatHistory.list().map { $0.summary }, "current": chat.id])
         case "scripts": sendScripts()
         case "scriptToggle": Scripts.shared.setEnabled(str("id"), b["on"] as? Bool ?? false)
@@ -174,7 +175,7 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
     private func setFolders(_ list: [String]) {
         runner.folders = list
         chat.folders = list.isEmpty ? nil : list
-        emit(["type": "folders", "list": list])
+        emit(["type": "folders", "list": list, "files": AgentRunner.split(list).files])
         if !chat.messages.isEmpty { saveChat() }
     }
 
@@ -191,8 +192,8 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
 
     private func chooseFolder() {
         let p = NSOpenPanel()
-        p.canChooseDirectories = true; p.canChooseFiles = false; p.allowsMultipleSelection = true
-        p.message = "Choose folders the AI may read (for example a code project)"
+        p.canChooseDirectories = true; p.canChooseFiles = true; p.allowsMultipleSelection = true
+        p.message = "Choose folders or files the AI may read (for example a code project, or one document)"
         p.prompt = "Share with AI"
         guard let w = window else { return }
         p.beginSheetModal(for: w) { r in
@@ -207,7 +208,8 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         guard let sid = runner.sessionId ?? chat.sessionId else { return emit(["type": "toast", "text": "Send a message first — then this chat can continue in Terminal."]) }
         let dir = Store.shared.dir.appendingPathComponent("agent")
         let cfg = dir.appendingPathComponent("mcp.json")
-        let cmd = AgentTools.resumeCommand(dir: dir.path, session: sid, mcpConfig: FileManager.default.fileExists(atPath: cfg.path) ? cfg.path : nil, folders: runner.folders)
+        let (dirs, files) = AgentRunner.split(runner.folders)
+        let cmd = AgentTools.resumeCommand(dir: dir.path, session: sid, mcpConfig: FileManager.default.fileExists(atPath: cfg.path) ? cfg.path : nil, folders: dirs, sharedFiles: files)
         let f = dir.appendingPathComponent("continue-in-terminal.command")
         let script = "#!/bin/zsh -l\n# Continue a Tern agent chat in Claude Code. Tern's tools work while Tern is open.\nclear\n\(cmd)\n"
         do {
@@ -224,7 +226,25 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         }
     }
 
+    private func terminalTranscript(_ sid: String) -> String? {
+        let dir = Store.shared.dir.appendingPathComponent("agent").path
+        return try? String(contentsOfFile: TerminalTurns.transcript(home: NSHomeDirectory(), dir: dir, session: sid), encoding: .utf8)
+    }
+
+    /// Brings back what was said in Terminal after "Continue in Terminal", so this chat reads as one conversation.
+    @objc private func syncTerminal() {
+        guard !runner.isRunning, let sid = runner.sessionId ?? chat.sessionId, let log = terminalTranscript(sid) else { return }
+        let r = TerminalTurns.parse(log, after: chat.terminalMark?.isEmpty == true ? nil : chat.terminalMark)
+        guard r.mark != chat.terminalMark else { return }
+        chat.terminalMark = r.mark
+        guard !r.messages.isEmpty else { return }
+        chat.messages += r.messages
+        saveChat()
+        load(chat.id, from: chat)
+    }
+
     private func startTurn(_ text: String, act: Bool) {
+        syncTerminal()
         let t = browser?.current
         if chat.messages.isEmpty { chat = ChatRecord(id: chat.id, url: t?.url?.absoluteString ?? "", host: t?.host ?? ""); chat.title = ChatRecord.title(from: text) }
         var m = ChatMessage(role: "user", text: text); if act { m.act = true }
@@ -257,8 +277,8 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
         if keeps && !chat.messages.isEmpty { ChatHistory.save(chat) }
     }
 
-    private func load(_ id: String) {
-        guard let c = ChatHistory.get(id) else { return }
+    private func load(_ id: String, from current: ChatRecord? = nil) {
+        guard let c = current ?? ChatHistory.get(id) else { return }
         runner.reset()
         chat = c; answer = nil; pointed = []
         runner.sessionId = c.sessionId
@@ -268,7 +288,7 @@ final class AgentPanel: NSView, WKScriptMessageHandler, WKNavigationDelegate {
             if let x = m.model { d["model"] = x }; if let x = m.tokens { d["tokens"] = x }; if let x = m.cost { d["cost"] = x }; if m.act == true { d["act"] = true }
             return d
         }
-        emit(["type": "restore", "messages": msgs, "title": c.title, "folders": c.folders ?? []])
+        emit(["type": "restore", "messages": msgs, "title": c.title, "folders": c.folders ?? [], "files": AgentRunner.split(c.folders ?? []).files])
         tabChanged()
     }
 
@@ -444,6 +464,7 @@ final class AgentRunner {
     var onModel: ((String) -> Void)?
     private var model: String?
     private var proc: Process?
+    var isRunning: Bool { proc?.isRunning ?? false }
     private var buf = Data()
     private var gotResult = false
     private var stderr = ""
@@ -474,6 +495,7 @@ final class AgentRunner {
     inspect the page (page_snapshot, element_info for selectors), then save it with script_save — a short, defensive async script that checks the page state first, \
     uses tern.fillLogin() for saved passwords (never put credentials in code) and returns a status. Prefer trigger "load" for "log in again when the login page appears", "interval" for keep-alive. \
     Tell the user it is saved OFF and how to switch it on (⚡ Scripts). \
+    Spreadsheets in the page (Excel for the web, Google Sheets) draw cells on a canvas inside a frame and cut long text: to read a full value, mouse_click the cell, then page_read (it includes text inside frames, such as the formula bar) or screenshot the formula bar; in Mouse & keyboard mode mouse_scroll and press_key (arrows, Tab) work inside the grid, and typing a cell address (C12) in the Name Box jumps there. \
     Never type passwords or payment details; ask the user to do that.
     """
 
@@ -485,14 +507,37 @@ final class AgentRunner {
     private var compacted: (Int, Int)?
     private var lastWindow: Int?
 
+    /// Shared paths split into folders (--add-dir) and single files (a Read rule each).
+    static func split(_ paths: [String]) -> (dirs: [String], files: [String]) {
+        var dirs: [String] = [], files: [String] = []
+        for p in paths {
+            var d: ObjCBool = false
+            if FileManager.default.fileExists(atPath: p, isDirectory: &d), !d.boolValue { files.append(p) } else { dirs.append(p) }
+        }
+        return (dirs, files)
+    }
+
     static func filesNote(_ folders: [String]) -> String {
         let mode = Store.shared.settings.agentFiles
+        let (dirs, files) = split(folders)
         var s = ""
-        if !folders.isEmpty {
-            s += " Folders on the user's computer you may read with Read / Glob / Grep: " + folders.joined(separator: ", ") + ". Use them to understand the user's code when asked."
+        if !dirs.isEmpty {
+            s += " Folders on the user's computer you may read with Read / Glob / Grep: " + dirs.joined(separator: ", ") + ". Use them to understand the user's code when asked."
+        }
+        if !files.isEmpty {
+            s += " Files the user shared with you (read them with Read, by these exact paths): " + files.joined(separator: ", ") + "."
         }
         if mode == "write" { s += " You may also create and edit files there (Edit / Write)." }
         if mode == "full" { s += " You may also create and edit files and run terminal commands (Bash); be careful, and say what you ran." }
+        // Tell the model how the user can give it access, instead of a flat "I can't".
+        let howToShare = "click the folder button under the message box and pick folders or single files, or type the path in the chat (for example ~/Downloads)"
+        let howToTerminal = "Settings → Agent → Files & terminal → \"Edit files & run terminal commands\""
+        if folders.isEmpty && mode == "off" {
+            s += " You cannot see files on the user's Mac right now. If they ask about their files or folders (Downloads, Desktop, a project…), " +
+                 "do not just say you can't: tell them they can share them with you — \(howToShare) — and for terminal commands turn on \(howToTerminal). Then you can do it."
+        } else if mode != "full" {
+            s += " You cannot run terminal commands now; if a task needs them, tell the user to turn on \(howToTerminal). To see other folders or files, they can \(howToShare)."
+        }
         s += " To copy code from a git web page (GitLab / GitHub), read the raw file (GitLab: /-/raw/<branch>/<path>, GitHub: raw.githubusercontent.com) instead of the rendered page; " +
              "to put code into a web code editor (Monaco, CodeMirror, Ace — e.g. GitLab's new-file editor), use `type` on the editor: it pastes the text exactly, keeping indentation."
         return s
@@ -518,7 +563,7 @@ final class AgentRunner {
 
         var args = ["-p", "--output-format", "stream-json", "--include-partial-messages", "--verbose",
                     "--strict-mcp-config", "--mcp-config", cfg.path]
-            + AgentTools.cliArgs(files: Store.shared.settings.agentFiles, folders: folders, allow: allow)
+            + { let (dirs, files) = AgentRunner.split(folders); return AgentTools.cliArgs(files: Store.shared.settings.agentFiles, folders: dirs, sharedFiles: files, allow: allow) }()
             + ["--setting-sources", "", "--append-system-prompt", AgentRunner.system + AgentRunner.filesNote(folders) + AgentPrompt.userRules(Store.shared.settings.agentInstructions)]
         let model = Store.shared.settings.agentModel
         if !model.isEmpty { args += ["--model", model] }

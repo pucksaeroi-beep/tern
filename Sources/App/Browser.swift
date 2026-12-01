@@ -408,6 +408,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     @objc func showKeyMenu(_ b: NSButton) {
         guard let t = current else { return }
+        guard Vault.shared.ready else { Vault.shared.unlock { [weak self, weak b] in if let b = b { self?.showKeyMenu(b) } }; return }
         let m = NSMenu()
         let logins = Vault.shared.data.logins(for: t.host)
         if !logins.isEmpty {

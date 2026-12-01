@@ -105,8 +105,8 @@ Edge has the best vertical tabs, but it's Chromium: a large app that uses more m
 - **Real models**: the menu shows the model behind each alias (Opus 5.5, Sonnet 5.5…). “Check which models work” asks each one a one-word question and marks the ones your account can't use. Each answer shows which model wrote it.
 - It runs on your **Claude Code CLI login** (the same way as [Kestrel](https://github.com/pucksaeroi-beep/kestrel)), so it needs no API key. Each message is one `claude -p` turn that resumes the same Claude Code session, so Claude Code's auto-compact works as usual.
 - **Claude Code commands**: type `/` for the list. `/compact`, `/context`, `/usage`, `/mcp` and the others run in this chat's session; `/clear` starts a new chat. Under each answer, **“32k / 1M context”** shows how full the context window is now.
-- **⌘ Continue in Terminal** (button at the top): opens this chat's session in Terminal with `claude --resume`, with Tern's tools and the same folders.
-- **📁 Your code as context**: paste or drop a folder (or file) path into the chat, or press the folder button. The AI may then read that folder with Claude Code's Read / Glob / Grep for the rest of the chat. **Settings → Agent → Files & terminal** also lets it edit files there, or edit and run terminal commands.
+- **⌘ Continue in Terminal** (button at the top): opens this chat's session in Terminal with `claude --resume`, with Tern's tools and the same folders. When you come back to Tern, what was said in Terminal shows up in the panel, so it stays one chat.
+- **📁 Your code as context**: paste or drop a folder (or file) path into the chat, or press the folder button and pick folders or single files (📄 — only that file is shared, not the folder around it). The AI may then read them with Claude Code's Read / Glob / Grep for the rest of the chat. When it has no access it says how to share, instead of a flat "can't". **Settings → Agent → Files & terminal** also lets it edit files there, or edit and run terminal commands.
 - **More MCP servers**: Settings → Agent can give the agent your Claude Code MCP servers (`~/.claude.json`, e.g. filesystem) and servers you list in `servers.json` (stdio or http, the same format as Claude Code). **Add Pelican** connects [Pelican](https://github.com/pucksaeroi-beep/pelican)'s database MCP server with its token.
 - **Code editors**: `type` pastes into Monaco, CodeMirror and Ace editors (e.g. GitLab's new-file editor), so copied code keeps its indentation.
 
@@ -143,12 +143,12 @@ The tools come in three levels:
 | Level | Tools |
 |---|---|
 | Read | `tabs_list`, `page_read`, `page_snapshot`, `page_find`, `screenshot`, `history_search`, `favorites_list` |
-| Read & control | Everything in Read, plus `tab_open`, `tab_select`, `tab_close`, `navigate`, `click`, `type`, `select_option`, `press_key`, `scroll`, `wait_for`, `export_markdown` |
+| Read & control | Everything in Read, plus `tab_open`, `tab_select`, `tab_close`, `navigate`, `click`, `type`, `select_option`, `press_key`, `scroll`, `wait_for`, `export_markdown`, `handle_dialog` (answers a page's alert / confirm / prompt — the page is paused until then, and other tools say so instead of hanging), `upload_file` (puts a local video/image/audio/pdf into an upload field without the file dialog; hidden files and other types are refused) |
 | Mouse & keyboard (opt-in) | `mouse_click` (also `points` for many clicks, `hold_ms` to press and hold), `mouse_move`, `mouse_drag`, `mouse_scroll`, `keyboard_type`. With it on, `click` / `type` / `press_key` also send real events. `screenshot` can zoom with `region` or `ref` |
 | Script (opt-in) | `run_js` |
 
 **Built to use few tokens.**
-- `page_read` returns the article as lean Markdown, without images, citation marks or same-page links. Long pages come in pages via `offset`.
+- `page_read` returns the article as lean Markdown, without images, citation marks or same-page links. Long pages come in pages via `offset`. It also includes the text inside the page's frames, cross-origin ones too (an Excel or Word document on SharePoint, the formula bar of Excel for the web).
 - `page_snapshot` lists one control per line, such as `e12 button "Sign in"`, so a click is `click {ref:"e12"}`.
 - Actions report only what changed (`→ t7 now at: …`). Screenshots are scaled-down JPEGs, and you only need them when layout matters.
 
@@ -270,7 +270,7 @@ Tests/main.swift      Test runner (`make test`)
   - มี History เก็บทุกแชท, Export เป็น .md ได้ทั้งแชทหรือทีละคำตอบ
   - เมนู model แสดงรุ่นจริง (Opus 5.5, Sonnet 5.5…) และเช็คได้ว่าบัญชีใช้รุ่นไหนได้บ้าง
   - ทำงานผ่าน `claude` CLI ทุกข้อความต่อ session เดิมของ Claude Code จึง auto-compact ตามปกติ พิมพ์ `/` เพื่อดูคำสั่ง (`/compact`, `/context`, `/usage`, `/mcp` …) และใต้คำตอบจะบอกว่าใช้ context ไปเท่าไหร่ เช่น “32k / 1M context”
-  - ปุ่ม **Continue in Terminal** เปิดแชทนี้ต่อใน Terminal ด้วย `claude --resume`
+  - ปุ่ม **Continue in Terminal** เปิดแชทนี้ต่อใน Terminal ด้วย `claude --resume` กลับมาที่ Tern แล้วข้อความที่คุยใน Terminal จะขึ้นในแผงด้วย เป็นแชทเดียวกัน
   - **📁 ให้ AI อ่านโค้ดในเครื่อง**: วาง path ของโฟลเดอร์หรือไฟล์ลงในแชท (หรือลากโฟลเดอร์มาวาง หรือกดปุ่มรูปโฟลเดอร์) AI จะอ่านโฟลเดอร์นั้นได้ตลอดแชท ถ้าจะให้แก้ไฟล์หรือรันคำสั่ง terminal ได้ด้วย ตั้งที่ Settings → Agent → Files & terminal
   - **ต่อ MCP อื่นได้**: Settings → Agent เลือกใช้ MCP ที่ตั้งไว้ใน Claude Code (`~/.claude.json` เช่น filesystem) หรือเพิ่มเองใน `servers.json` และปุ่ม **Add Pelican** ต่อฐานข้อมูลผ่าน Pelican ได้ทันที
   - ช่องเขียนโค้ดบนเว็บ (Monaco / CodeMirror / Ace เช่นหน้า New file ของ GitLab) AI วางโค้ดได้ตรงตามต้นฉบับ

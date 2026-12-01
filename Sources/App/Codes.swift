@@ -102,6 +102,7 @@ final class CodesPopover: NSViewController {
     override func viewDidDisappear() { super.viewDidDisappear(); timer?.invalidate(); timer = nil }
 
     @objc func reload() {
+        if !Vault.shared.ready { Vault.shared.unlock { [weak self] in self?.reload() } }
         let q = search.stringValue.lowercased()
         let host = browser?.current?.host
         let all = OTPQuick.ordered(Vault.shared.data.otps, host: host)

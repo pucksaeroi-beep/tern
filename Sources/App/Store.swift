@@ -141,40 +141,116 @@ final class Vault {
     private var key: Data?
     private let file = Store.shared.dir.appendingPathComponent("vault.bin")
     var error: String?
+    /// The saved vault is open (or there is none yet). Until then nothing is written, so a vault that could not be read is never overwritten.
+    private(set) var ready = false
+    private var pending: [(inout VaultData) -> Void] = []
+    private let queue = DispatchQueue(label: "tern.vault")
+    private var waitingForUnlock: NSObjectProtocol?
 
-    private init() { load() }
+    private var fetching = false
+    private var waiters: [() -> Void] = []
 
-    private func loadKey() -> Data? {
-        if let k = key { return k }
+    /// The key comes from the Keychain off the main thread, and at launch only if macOS gives it without a prompt.
+    /// Tern is self-signed, so after every update macOS asks again ("Tern wants to access key…"); that question now waits until
+    /// passwords are actually used (unlock()), and never comes while the Mac is locked — it used to freeze the whole app, Automation included.
+    private init() {
         if Store.shared.custom {
-            let f = Store.shared.dir.appendingPathComponent("vault.key")
-            if let d = try? Data(contentsOf: f), d.count == 32 { key = d; return d }
-            let k = VaultCrypto.newKey(); try? k.write(to: f); key = k; return k
+            guard let k = fileKey() else { return }
+            open(with: k)
+        } else {
+            fetchKey(interactive: false)
         }
+    }
+
+    /// Something needs the passwords (autofill, the key menu, the Passwords or Codes window, saving one): load them, asking the Keychain
+    /// if it must — after the Mac is unlocked, if it is locked now. `then` runs once they are open.
+    func unlock(_ then: (() -> Void)? = nil) {
+        if ready { then?(); return }
+        if let t = then { waiters.append(t) }
+        guard !fetching, waitingForUnlock == nil, !Store.shared.custom else { return }
+        if Vault.screenLocked() { waitForUnlock() } else { fetchKey(interactive: true) }
+    }
+
+    private func fetchKey(interactive: Bool) {
+        let exists = FileManager.default.fileExists(atPath: file.path)
+        fetching = true
+        queue.async {
+            let r = Vault.readKey(interactive: interactive)
+            DispatchQueue.main.async {
+                self.fetching = false
+                switch r {
+                case .found(let k): self.open(with: k)
+                case .notFound where !exists: if let k = Vault.addKey() { self.open(with: k) } else { self.error = "Keychain refused to store the vault key." }
+                case .notFound: self.error = "The vault key is missing from the Keychain (Tern Vault Key), so saved passwords can't be opened."
+                case .notAllowed:
+                    self.error = "Passwords are locked — Tern asks the Keychain for them when you use them."
+                    if !interactive, !self.waiters.isEmpty || !self.pending.isEmpty { self.unlock() }
+                case .failed(let st): self.error = "Keychain refused the vault key (status \(st))."
+                }
+            }
+        }
+    }
+
+    private func waitForUnlock() {
+        guard waitingForUnlock == nil else { return }
+        waitingForUnlock = DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
+            guard let self = self, let o = self.waitingForUnlock else { return }
+            DistributedNotificationCenter.default().removeObserver(o); self.waitingForUnlock = nil
+            self.fetchKey(interactive: true)
+        }
+    }
+
+    private enum KeyRead { case found(Data), notFound, notAllowed, failed(OSStatus) }
+
+    private static func readKey(interactive: Bool) -> KeyRead {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Tern Vault Key", kSecAttrAccount as String: "vault",
                                 kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        // kSecUseAuthenticationUIFail doesn't stop the legacy keychain's "allow access" prompt; this does (only this queue touches the Keychain).
+        if !interactive { SecKeychainSetUserInteractionAllowed(false) }
+        defer { if !interactive { SecKeychainSetUserInteractionAllowed(true) } }
         var out: CFTypeRef?
         let st = SecItemCopyMatching(q as CFDictionary, &out)
-        if st == errSecSuccess, let d = out as? Data, d.count == 32 { key = d; return d }
-        if st == errSecItemNotFound {
-            let k = VaultCrypto.newKey()
-            let add: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Tern Vault Key", kSecAttrAccount as String: "vault",
-                                      kSecAttrLabel as String: "Tern Vault Key", kSecValueData as String: k]
-            if SecItemAdd(add as CFDictionary, nil) == errSecSuccess { key = k; return k }
-        }
-        error = "Keychain refused the vault key (status \(st))."
-        return nil
+        if st == errSecSuccess, let d = out as? Data, d.count == 32 { return .found(d) }
+        if st == errSecItemNotFound { return .notFound }
+        if !interactive || st == errSecInteractionNotAllowed { return .notAllowed }
+        return .failed(st)
     }
 
-    private func load() {
-        guard FileManager.default.fileExists(atPath: file.path) else { return }
-        guard let k = loadKey(), let d = try? Data(contentsOf: file) else { return }
-        do { data = try VaultCrypto.open(d, key: k) } catch { self.error = "Could not open the vault: \(error.localizedDescription)" }
+    private static func addKey() -> Data? {
+        let k = VaultCrypto.newKey()
+        let add: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Tern Vault Key", kSecAttrAccount as String: "vault",
+                                  kSecAttrLabel as String: "Tern Vault Key", kSecValueData as String: k]
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess ? k : nil
     }
 
-    func update(_ f: (inout VaultData) -> Void) {
+    static func screenLocked() -> Bool {
+        (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
+    }
+
+    private func fileKey() -> Data? {
+        let f = Store.shared.dir.appendingPathComponent("vault.key")
+        if let d = try? Data(contentsOf: f), d.count == 32 { return d }
+        let k = VaultCrypto.newKey(); try? k.write(to: f); return k
+    }
+
+    private func open(with k: Data) {
+        key = k
+        if FileManager.default.fileExists(atPath: file.path) {
+            guard let d = try? Data(contentsOf: file) else { error = "Could not read the vault file."; return }
+            do { data = try VaultCrypto.open(d, key: k) } catch { self.error = "Could not open the vault: \(error.localizedDescription)"; return }
+        } else { data = VaultData() }
+        error = nil
+        ready = true
+        let w = waiters; waiters = []
+        defer { w.forEach { $0() } }
+        let changes = pending; pending = []
+        if !changes.isEmpty { update { v in changes.forEach { $0(&v) } } } else { NotificationCenter.default.post(name: .ternVault, object: nil) }
+    }
+
+    func update(_ f: @escaping (inout VaultData) -> Void) {
         f(&data)
-        guard let k = loadKey(), let sealed = try? VaultCrypto.seal(data, key: k) else { return }
+        guard ready, let k = key else { pending.append(f); NotificationCenter.default.post(name: .ternVault, object: nil); unlock(); return }
+        guard let sealed = try? VaultCrypto.seal(data, key: k) else { return }
         try? sealed.write(to: file, options: .atomic)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         NotificationCenter.default.post(name: .ternVault, object: nil)

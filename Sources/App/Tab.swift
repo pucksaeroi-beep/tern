@@ -17,8 +17,15 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
     var recording = false
     var openerID: String?
     var hasLoginForm = false
+    /// Files from the upload_file tool: the next file dialog this tab opens gets them instead of showing NSOpenPanel.
+    var pendingUpload: (urls: [URL], at: Date)?
+    /// An alert / confirm / prompt the page has open. The page's JavaScript is stopped until it is answered,
+    /// so tools report it and handle_dialog answers it (nobody can click the sheet while the Mac is locked).
+    var dialog: PageDialog?
     var hasOTPField = false
     var loginFrame: WKFrameInfo?
+    /// Frames inside the current page that said hello (newest last), so page_read can read their text.
+    var frames: [WKFrameInfo] = []
     var otpFrame: WKFrameInfo?
     private var pendingUsername: (String, Date)?
     private var observers: [NSKeyValueObservation] = []
@@ -127,6 +134,22 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
         Web.shared.call(ensureWebView(), fn, args, needsVendor: vendor, done: done)
     }
 
+    /// The text of the frames inside the page (cross-origin ones too), for page_read. Gives up on a frame after 3 s.
+    func framesText(done: @escaping ([(url: String, title: String, text: String)]) -> Void) {
+        guard let wv = webView, !frames.isEmpty else { return done([]) }
+        let list = frames
+        var out = [[String: Any]?](repeating: nil, count: list.count), left = list.count, finished = false
+        let finish = { guard !finished else { return }; finished = true
+            done(out.compactMap { $0 }.compactMap { d in (d["text"] as? String).map { (d["url"] as? String ?? "", d["title"] as? String ?? "", $0) } }) }
+        for (i, f) in list.enumerated() {
+            wv.callAsyncJavaScript("return window.__tern ? window.__tern.frameText() : null", arguments: [:], in: f, in: Web.shared.world) { r in
+                if case .success(let v) = r { out[i] = v as? [String: Any] }
+                left -= 1; if left == 0 { finish() }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: finish)
+    }
+
     // MARK: passwords & authenticator
 
     func handleMessage(_ m: [String: Any], frame: WKFrameInfo) {
@@ -148,6 +171,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
             if otp { hasOTPField = true; otpFrame = frame }
             owner?.tabChanged(self)
             guard Store.shared.settings.autofill, !isPrivate else { return }
+            guard Vault.shared.ready else { if pw || otp { Vault.shared.unlock { [weak self] in self?.handleMessage(m, frame: frame) } }; return }
             if pw {
                 let logins = Vault.shared.data.logins(for: originHost)
                 if logins.count == 1, autofilledURL != url { autofilledURL = url; fill(logins[0], frame: frame) }
@@ -158,7 +182,14 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
         case "scriptFill":
             // An automation script asks for this site's saved password; Tern fills it, the script never sees the vault.
+            guard Vault.shared.ready else { Vault.shared.unlock { [weak self] in self?.handleMessage(m, frame: frame) }; return }
             if let l = Vault.shared.data.logins(for: originHost).first { fill(l, frame: frame) }
+        case "frame":
+            guard !frame.isMainFrame else { return }
+            let u = frame.request.url?.absoluteString
+            frames.removeAll { $0 == frame || ($0.request.url?.absoluteString == u && $0.securityOrigin.host == frame.securityOrigin.host) }
+            frames.append(frame)
+            if frames.count > 12 { frames.removeFirst(frames.count - 12) }
         case "picked":
             if frame.isMainFrame { owner?.agent?.picked(m) }
         case "media":
@@ -224,7 +255,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse, didBecome d: WKDownload) { Downloads.shared.track(d) }
 
     func webView(_ w: WKWebView, didStartProvisionalNavigation n: WKNavigation!) {
-        hasLoginForm = false; hasOTPField = false; loginFrame = nil; otpFrame = nil
+        hasLoginForm = false; hasOTPField = false; loginFrame = nil; otpFrame = nil; frames = []
         owner?.tabChanged(self)
     }
 
@@ -324,29 +355,52 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webViewDidClose(_ w: WKWebView) { owner?.close(self) }
 
     func webView(_ w: WKWebView, runJavaScriptAlertPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping () -> Void) {
-        guard let win = w.window else { return completionHandler() }
         let a = NSAlert(); a.messageText = f.securityOrigin.host; a.informativeText = m
-        a.beginSheetModal(for: win) { _ in completionHandler() }
+        showDialog(a, kind: "alert", message: m, in: w) { _, _ in completionHandler() }
     }
 
     func webView(_ w: WKWebView, runJavaScriptConfirmPanelWithMessage m: String, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
-        guard let win = w.window else { return completionHandler(false) }
         let a = NSAlert(); a.messageText = f.securityOrigin.host; a.informativeText = m
         a.addButton(withTitle: "OK"); a.addButton(withTitle: "Cancel")
-        a.beginSheetModal(for: win) { r in completionHandler(r == .alertFirstButtonReturn) }
+        showDialog(a, kind: "confirm", message: m, in: w) { ok, _ in completionHandler(ok) }
     }
 
     func webView(_ w: WKWebView, runJavaScriptTextInputPanelWithPrompt p: String, defaultText: String?, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
-        guard let win = w.window else { return completionHandler(nil) }
         let a = NSAlert(); a.messageText = f.securityOrigin.host; a.informativeText = p
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24)); field.stringValue = defaultText ?? ""
         a.accessoryView = field
         a.addButton(withTitle: "OK"); a.addButton(withTitle: "Cancel")
         a.window.initialFirstResponder = field
-        a.beginSheetModal(for: win) { r in completionHandler(r == .alertFirstButtonReturn ? field.stringValue : nil) }
+        showDialog(a, kind: "prompt", message: p, in: w, field: field) { ok, text in completionHandler(ok ? text : nil) }
+    }
+
+    /// Shows a page dialog as a sheet and keeps it in `dialog` until the user or handle_dialog answers it — whichever comes first.
+    private func showDialog(_ a: NSAlert, kind: String, message: String, in w: WKWebView, field: NSTextField? = nil, answer: @escaping (Bool, String?) -> Void) {
+        guard let win = w.window else { return answer(false, nil) }
+        var answered = false
+        let d = PageDialog(kind: kind, message: message, defaultText: field?.stringValue)
+        let finish: (Bool, String?) -> Void = { [weak self] ok, text in
+            guard !answered else { return }
+            answered = true
+            if self?.dialog === d { self?.dialog = nil }
+            answer(ok, text)
+        }
+        // From handle_dialog: answer, then take the sheet down (its completion handler then finds it answered).
+        d.respond = { [weak win, weak a] ok, text in
+            guard !answered else { return }
+            if let text = text { field?.stringValue = text }
+            finish(ok, field?.stringValue)
+            if let s = a?.window { win?.endSheet(s) }
+        }
+        dialog = d
+        a.beginSheetModal(for: win) { r in finish(r == .alertFirstButtonReturn || kind == "alert", field?.stringValue) }
     }
 
     func webView(_ w: WKWebView, runOpenPanelWith p: WKOpenPanelParameters, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        if let u = pendingUpload, Date().timeIntervalSince(u.at) < 20 {
+            pendingUpload = nil
+            return completionHandler(p.allowsMultipleSelection ? u.urls : Array(u.urls.prefix(1)))
+        }
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = p.allowsMultipleSelection
         panel.canChooseDirectories = p.allowsDirectories
@@ -360,4 +414,12 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
 
 func escapeHTML(_ s: String) -> String {
     s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+}
+
+/// A JavaScript dialog a page has open (see Tab.dialog).
+final class PageDialog {
+    let kind: String, message: String, defaultText: String?
+    var respond: ((Bool, String?) -> Void)?
+    init(kind: String, message: String, defaultText: String?) { self.kind = kind; self.message = message; self.defaultText = defaultText }
+    var summary: String { "\(kind) “\(message.prefix(300))”" }
 }

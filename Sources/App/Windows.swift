@@ -422,6 +422,7 @@ final class WalletWindow: NSWindowController, NSTableViewDataSource, NSTableView
     }
 
     @objc func reload() {
+        if !Vault.shared.ready { Vault.shared.unlock() }
         table.reloadData()
         let n = mode == 0 ? logins.count : otps.count
         empty.isHidden = n > 0

@@ -25,6 +25,7 @@ public struct ChatRecord: Codable, Equatable {
     public var sessionId: String?
     public var messages: [ChatMessage]
     public var folders: [String]? = nil   // folders on this computer the agent may read (from paths in messages)
+    public var terminalMark: String? = nil  // last line of the Claude Code transcript already brought back from Terminal
 
     public init(id: String = UUID().uuidString.lowercased(), url: String = "", host: String = "", now: Date = Date()) {
         self.id = id; self.title = ""; self.url = url; self.host = host; created = now; updated = now; messages = []
@@ -260,10 +261,14 @@ public enum AgentTools {
         return out
     }
 
+    /// A Claude Code permission rule that lets Read open one file (`//` marks an absolute path).
+    public static func readRule(_ file: String) -> String { "Read(/" + file + ")" }
+
     /// Claude Code's built-in tools for the agent: none, or read / edit / terminal on the folders it was given.
-    public static func cliArgs(files: String, folders: [String], allow: [String] = []) -> [String] {
+    /// `sharedFiles` are single files the user shared: readable on their own, without opening the folder around them.
+    public static func cliArgs(files: String, folders: [String], sharedFiles: [String] = [], allow: [String] = []) -> [String] {
         var tools: [String] = [], allowed = allow
-        let mode = folders.isEmpty && files == "off" ? "off" : (files == "off" ? "read" : files)
+        let mode = folders.isEmpty && sharedFiles.isEmpty && files == "off" ? "off" : (files == "off" ? "read" : files)
         switch mode {
         case "read": tools = ["Read", "Glob", "Grep"]
         case "write": tools = ["Read", "Glob", "Grep", "Edit", "Write"]
@@ -272,6 +277,7 @@ public enum AgentTools {
         }
         var a = ["--tools", tools.joined(separator: ",")]
         for f in folders { a += ["--add-dir", f] }
+        allowed += sharedFiles.map(readRule)
         if !allowed.isEmpty { a += ["--allowedTools", allowed.joined(separator: ",")] }
         if mode == "write" || mode == "full" { a += ["--permission-mode", "acceptEdits"] }
         return a
@@ -297,11 +303,65 @@ public enum AgentTools {
     }
 
     /// A shell line that continues a chat's Claude Code session in Terminal.
-    public static func resumeCommand(dir: String, session: String, mcpConfig: String?, folders: [String]) -> String {
+    public static func resumeCommand(dir: String, session: String, mcpConfig: String?, folders: [String], sharedFiles: [String] = []) -> String {
         func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
         var c = "cd \(q(dir)) && claude --resume \(q(session))"
         if let m = mcpConfig { c += " --mcp-config \(q(m))" }
         for f in folders { c += " --add-dir \(q(f))" }
+        if !sharedFiles.isEmpty { c += " --allowedTools " + sharedFiles.map { q(readRule($0)) }.joined(separator: " ") }
         return c
+    }
+}
+
+/// Turns typed in Terminal (after "Continue in Terminal") read back from the Claude Code transcript,
+/// so the panel shows the whole chat. Turns from the panel itself (entrypoint "tern") are skipped.
+public enum TerminalTurns {
+    /// Where Claude Code keeps the transcript of `session` started in `dir`.
+    public static func transcript(home: String, dir: String, session: String) -> String {
+        let enc = String(dir.map { $0.isLetter || $0.isNumber ? $0 : "-" })
+        return home + "/.claude/projects/" + enc + "/" + session + ".jsonl"
+    }
+
+    /// New turns after the line `mark` (all lines when nil or not found), and the new mark.
+    public static func parse(_ jsonl: String, after mark: String?) -> (messages: [ChatMessage], mark: String?) {
+        var lines: [[String: Any]] = []
+        for l in jsonl.split(separator: "\n") {
+            if let j = try? JSONSerialization.jsonObject(with: Data(l.utf8)) as? [String: Any], j["uuid"] is String { lines.append(j) }
+        }
+        if let m = mark, let i = lines.lastIndex(where: { $0["uuid"] as? String == m }) { lines = Array(lines[(i + 1)...]) }
+        var out: [ChatMessage] = []
+        var last = mark
+        for j in lines {
+            last = j["uuid"] as? String ?? last
+            let type = j["type"] as? String ?? ""
+            guard type == "user" || type == "assistant", (j["entrypoint"] as? String) != "tern",
+                  (j["isMeta"] as? Bool) != true, (j["isSidechain"] as? Bool) != true,
+                  let msg = j["message"] as? [String: Any] else { continue }
+            if type == "user" {
+                var text = ""
+                if let s = msg["content"] as? String { text = s }
+                else if let bs = msg["content"] as? [[String: Any]] {
+                    if bs.contains(where: { $0["type"] as? String == "tool_result" }) { continue }
+                    text = bs.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
+                }
+                text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if text.isEmpty || text.hasPrefix("<command-") || text.hasPrefix("<local-command") || text.hasPrefix("[Request interrupted") { continue }
+                out.append(ChatMessage(role: "user", text: text))
+            } else {
+                guard (msg["model"] as? String) != "<synthetic>", let bs = msg["content"] as? [[String: Any]] else { continue }
+                if out.last?.role != "assistant" { var a = ChatMessage(role: "assistant", text: ""); a.model = msg["model"] as? String; out.append(a) }
+                for b in bs {
+                    switch b["type"] as? String ?? "" {
+                    case "text":
+                        let t = (b["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !t.isEmpty { out[out.count - 1].text += (out[out.count - 1].text.isEmpty ? "" : "\n\n") + t }
+                    case "tool_use":
+                        out[out.count - 1].tools.append((b["name"] as? String ?? "").replacingOccurrences(of: "mcp__tern__", with: ""))
+                    default: break
+                    }
+                }
+            }
+        }
+        return (out.filter { $0.role == "user" || !$0.text.isEmpty || !$0.tools.isEmpty }, last)
     }
 }

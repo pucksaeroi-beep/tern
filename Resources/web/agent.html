@@ -170,7 +170,7 @@
         <button id="mAsk" class="on">Ask</button><button id="mDo" class="d">Do on page</button>
       </div>
       <button class="ib sm" id="pick" title="Point at something on the page — click an element to show it to the AI"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg></button>
-      <button class="ib sm" id="folder" title="Let the AI read a folder on this Mac (or paste / drop a folder path into the chat)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
+      <button class="ib sm" id="folder" title="Let the AI read folders or files on this Mac (or paste / drop a path into the chat)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
       <button class="ib sm" id="hands" title="Mouse &amp; keyboard mode — off. Turn on when the AI gets stuck: it then clicks at what it sees on screenshots, drags and types with real key presses (games, image grids, canvas, rich editors, iframes)."><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 7v4"/></svg></button>
       <select id="model" title="Model"></select>
       <span class="grow hint" id="hint"></span>
@@ -320,11 +320,12 @@ function slashList() {
     el.appendChild(b);
   });
 }
-function showFolders(list) {
+function showFolders(list, files) {
   const f = $('folders'); f.innerHTML = '';
   (list || []).forEach((p) => {
-    const s = document.createElement('span'); s.className = 'pill fold'; s.title = p + '\nThe AI may read this folder (Settings → Agent for editing and commands)';
-    s.innerHTML = `<span>📁 ${esc(p.split('/').pop())}</span><button title="Stop sharing this folder">×</button>`;
+    const file = (files || []).includes(p), what = file ? 'file' : 'folder';
+    const s = document.createElement('span'); s.className = 'pill fold'; s.title = p + `\nThe AI may read this ${what} (Settings → Agent for editing and commands)`;
+    s.innerHTML = `<span>${file ? '📄' : '📁'} ${esc(p.split('/').pop())}</span><button title="Stop sharing this ${what}">×</button>`;
     s.querySelector('button').onclick = () => post({ type: 'unfolder', path: p });
     f.appendChild(s);
   });
@@ -524,7 +525,7 @@ window.agent = {
         break;
       }
       case 'restore': {
-        log.innerHTML = ''; cur = null; clearPointed(); showFolders(e.folders);
+        log.innerHTML = ''; cur = null; clearPointed(); showFolders(e.folders, e.files);
         let q = '';
         for (const m of e.messages) {
           if (m.role === 'user') { bubble(m.text, m.act); q = m.text; }
@@ -549,7 +550,7 @@ window.agent = {
       case 'pointedClear': clearPointed(); break;
       case 'toast': toast(e.text, e.path); break;
       case 'commands': commands = e.list || []; break;
-      case 'folders': showFolders(e.list); break;
+      case 'folders': showFolders(e.list, e.files); break;
       case 'insert': {
         const a = input.selectionStart ?? input.value.length, b = input.selectionEnd ?? a;
         const pre = input.value.slice(0, a), sep = pre && !/\s$/.test(pre) ? ' ' : '';

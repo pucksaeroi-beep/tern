@@ -45,7 +45,7 @@ public enum TernTools {
 
     public static let all: [ToolSpec] = [
         ToolSpec(name: "tabs_list", level: .read, description: "List open tabs as `id* title — url` (* = active). Private windows are never listed.", properties: [:], required: []),
-        ToolSpec(name: "page_read", level: .read, description: "Read a tab as compact Markdown (main article only by default). Long pages are cut; call again with the returned offset for more.",
+        ToolSpec(name: "page_read", level: .read, description: "Read a tab as compact Markdown (main article only by default), plus the text inside its frames (embedded Excel / Word documents, apps). Long pages are cut; call again with the returned offset for more.",
                  properties: ["tab": tab, "full": bool("Whole page instead of the main article (default false)"), "offset": int("Start character (default 0)"), "max_chars": int("Default 6000")], required: []),
         ToolSpec(name: "page_snapshot", level: .read, description: "Interactive elements and headings, one per line: `e12 button \"Sign in\"`. Use the e-refs with click / type. Cheaper than a screenshot.",
                  properties: ["tab": tab, "viewport_only": bool("Only what is on screen (default false)"), "max_items": int("Default 120")], required: []),
@@ -97,11 +97,27 @@ public enum TernTools {
                  properties: ["id": str("Existing script id to replace (from script_list)"), "name": str("Short name, e.g. \"Stay signed in\""), "about": str("One sentence: what it does and why"),
                               "match": str("Site host it runs on, e.g. app.example.com, *.example.com"), "trigger": ["type": "string", "enum": ["interval", "load", "manual"], "description": "interval = every N minutes on open tabs of the site; load = each time a page of the site loads; manual = only when the user clicks Run"],
                               "every_minutes": int("For interval (default 15)"), "code": str("Async function body using `tern` helpers")], required: ["name", "match", "trigger", "code"]),
+        ToolSpec(name: "upload_file", level: .control, description: "Put local file(s) into a file-upload field (video/image upload on TikTok, YouTube, Facebook…) without the macOS file dialog. Give the ref of the file input or of the upload button/drop area (page_snapshot), or no ref to use the page's first file input. Only media and document files (video, image, audio, pdf, srt/txt) that are not hidden; the page then sees them as if the user picked them.",
+                 properties: ["tab": tab, "ref": ref, "paths": ["type": "array", "items": ["type": "string"], "description": "Absolute paths of the files"]], required: ["paths"]),
+        ToolSpec(name: "handle_dialog", level: .control, description: "Answer an alert / confirm / prompt the page opened (tabs_list and other tools say when one is open; the page is paused until it is answered).",
+                 properties: ["tab": tab, "accept": bool("OK (true, default) or Cancel (false)"), "text": str("For a prompt: the text to answer with")], required: []),
         ToolSpec(name: "run_js", level: .script, description: "Run JavaScript in the page (isolated world, DOM access) and return the JSON result. Only when the user turned it on.",
                  properties: ["tab": tab, "code": str("Function body; use `return`")], required: ["code"]),
     ]
 
     public static func spec(_ name: String) -> ToolSpec? { all.first { $0.name == name } }
+
+    /// Files upload_file may hand to a page: media/documents only, never hidden files or folders (keys, configs).
+    public static let uploadExtensions: Set<String> = ["mp4", "mov", "m4v", "webm", "jpg", "jpeg", "png", "webp", "gif", "heic", "mp3", "wav", "m4a", "aac", "pdf", "srt", "vtt", "txt"]
+    public static func uploadProblem(_ path: String) -> String? {
+        guard path.hasPrefix("/") else { return "\(path): give an absolute path" }
+        let u = URL(fileURLWithPath: path).standardizedFileURL
+        if u.pathComponents.contains(where: { $0.hasPrefix(".") }) { return "\(path): hidden files and folders can't be uploaded" }
+        guard uploadExtensions.contains(u.pathExtension.lowercased()) else { return "\(path): only \(uploadExtensions.sorted().joined(separator: ", ")) files" }
+        var dir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: u.path, isDirectory: &dir), !dir.boolValue else { return "\(path): no such file" }
+        return nil
+    }
 }
 
 // MARK: - Results
@@ -132,7 +148,8 @@ public struct ActivityEntry {
 public protocol MCPHost: AnyObject {
     var serverVersion: String { get }
     func callTool(_ name: String, args: [String: Any], done: @escaping (ToolResult) -> Void)
-    func confirmTool(_ name: String, args: [String: Any], client: String, done: @escaping (Bool) -> Void)
+    /// done(nil) = allowed; done(reason) = refused, with the reason the AI is told.
+    func confirmTool(_ name: String, args: [String: Any], client: String, done: @escaping (String?) -> Void)
     func logActivity(_ e: ActivityEntry)
 }
 
@@ -147,7 +164,8 @@ public final class MCPDispatcher {
     Use screenshot only when layout matters. Tab ids look like t3; refs like e12 (refs change after navigation — take a new snapshot). \
     When mouse_click is listed, Mouse & keyboard mode is on: click / type / press_key send real mouse and key events, and for things \
     without a ref (images, canvas, games, iframes) take a screenshot and use mouse_click at its x,y. \
-    Small things: zoom with screenshot region / ref. Timers: decide from one look, then send every click in one mouse_click points call.
+    Small things: zoom with screenshot region / ref. Timers: decide from one look, then send every click in one mouse_click points call. \
+    Spreadsheets in the page (Excel for the web, Google Sheets) draw cells on a canvas inside a frame and cut long text: to read a full value, mouse_click the cell, then page_read (it includes text inside frames, such as the formula bar) or screenshot the formula bar; in Mouse & keyboard mode mouse_scroll and press_key (arrows, Tab) work inside the grid, and typing a cell address (C12) in the Name Box jumps there.
     """
 
     public func handle(_ body: Data, policy: MCPPolicy, reply: @escaping (Int, Data?) -> Void) {
@@ -200,7 +218,7 @@ public final class MCPDispatcher {
             host.callTool(name, args: args) { r in log(r) }
         }
         if policy.confirm && spec.level != .read, let host = host {
-            host.confirmTool(name, args: args, client: policy.client) { yes in yes ? run() : log(.error("The user declined this action."), denied: true) }
+            host.confirmTool(name, args: args, client: policy.client) { no in if let why = no { log(.error(why), denied: true) } else { run() } }
         } else { run() }
     }
 

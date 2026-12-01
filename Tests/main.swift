@@ -221,7 +221,7 @@ final class FakeHost: MCPHost {
         calls.append(name)
         done(.text("t1* Example — https://example.com"))
     }
-    func confirmTool(_ name: String, args: [String: Any], client: String, done: @escaping (Bool) -> Void) { asked += 1; done(confirmAnswer) }
+    func confirmTool(_ name: String, args: [String: Any], client: String, done: @escaping (String?) -> Void) { asked += 1; done(confirmAnswer ? nil : "The user declined this action.") }
     func logActivity(_ e: ActivityEntry) { log.append(e) }
 }
 
@@ -383,6 +383,8 @@ test("agent: slash commands, folders in messages, CLI tool args, MCP servers") {
     eq(AgentTools.cliArgs(files: "write", folders: []), ["--tools", "Read,Glob,Grep,Edit,Write", "--permission-mode", "acceptEdits"])
     eq(AgentTools.cliArgs(files: "full", folders: ["/p"], allow: ["mcp__tern", "mcp__fs"]), ["--tools", "Read,Glob,Grep,Edit,Write,Bash", "--add-dir", "/p", "--allowedTools", "mcp__tern,mcp__fs,Bash", "--permission-mode", "acceptEdits"])
     eq(AgentTools.cliArgs(files: "off", folders: [], allow: ["mcp__tern"]), ["--tools", "", "--allowedTools", "mcp__tern"])
+    eq(AgentTools.cliArgs(files: "off", folders: [], sharedFiles: ["/d/IAM.xlsx"], allow: ["mcp__tern"]), ["--tools", "Read,Glob,Grep", "--allowedTools", "mcp__tern,Read(//d/IAM.xlsx)"])
+    check(AgentTools.resumeCommand(dir: "/a", session: "s", mcpConfig: nil, folders: [], sharedFiles: ["/d/x.txt"]).hasSuffix(" --allowedTools 'Read(//d/x.txt)'"), "resume keeps shared files readable")
     let cj = #"{"mcpServers":{"fs":{"command":"npx","args":["x"]},"pelican":{"type":"http","url":"http://127.0.0.1:7429/mcp"}},"projects":{"/p":{"mcpServers":{"local1":{"command":"a"},"fs":{"command":"other"}}}}}"#
     let sv = AgentTools.claudeServers(Data(cj.utf8), folders: ["/p", "/q"])
     eq(sv.keys.sorted(), ["fs", "local1", "pelican"]); eq(sv["fs"]?["command"] as? String, "npx")
@@ -395,5 +397,33 @@ test("agent: slash commands, folders in messages, CLI tool args, MCP servers") {
     check(old.folders == nil, "old chats decode")
 }
 
+test("Terminal turns come back to the panel") {
+    let l = [
+        #"{"type":"user","uuid":"u1","entrypoint":"tern","message":{"role":"user","content":"page… <task>hi</task>"}}"#,
+        #"{"type":"assistant","uuid":"a1","entrypoint":"tern","message":{"model":"m","content":[{"type":"text","text":"Hello"}]}}"#,
+        #"{"type":"user","uuid":"u2","entrypoint":"cli","isMeta":true,"message":{"content":"Caveat"}}"#,
+        #"{"type":"user","uuid":"u3","entrypoint":"cli","message":{"content":"<command-name>/model</command-name>"}}"#,
+        #"{"type":"user","uuid":"u4","entrypoint":"cli","message":{"content":"what is your name"}}"#,
+        #"{"type":"assistant","uuid":"a2","entrypoint":"cli","message":{"model":"claude-x","content":[{"type":"thinking","thinking":""}]}}"#,
+        #"{"type":"assistant","uuid":"a3","entrypoint":"cli","message":{"model":"claude-x","content":[{"type":"tool_use","name":"mcp__tern__page_read","input":{}}]}}"#,
+        #"{"type":"user","uuid":"u5","entrypoint":"cli","message":{"content":[{"type":"tool_result","content":"x"}]}}"#,
+        #"{"type":"assistant","uuid":"a4","entrypoint":"cli","message":{"model":"claude-x","content":[{"type":"text","text":"I am Claude"}]}}"#,
+        #"{"type":"last-prompt","uuid":"x9"}"#,
+    ].joined(separator: "\n")
+    let r = TerminalTurns.parse(l, after: "a1")
+    eq(r.messages.map { $0.role }, ["user", "assistant"])
+    eq(r.messages.first?.text, "what is your name"); eq(r.messages.last?.text, "I am Claude")
+    eq(r.messages.last?.tools ?? [], ["page_read"]); eq(r.messages.last?.model, "claude-x"); eq(r.mark, "x9")
+    check(TerminalTurns.parse(l, after: "x9").messages.isEmpty, "nothing new after the mark")
+    eq(TerminalTurns.transcript(home: "/h", dir: "/Users/a/Library/Application Support/Tern/agent", session: "s"),
+       "/h/.claude/projects/-Users-a-Library-Application-Support-Tern-agent/s.jsonl")
+}
+
+// upload_file only hands media/documents to pages
+check(TernTools.uploadProblem("/etc/hosts") != nil, "upload: no extension refused")
+check(TernTools.uploadProblem(NSHomeDirectory() + "/.ssh/id_rsa.pdf")?.contains("hidden") == true, "upload: hidden folder refused")
+check(TernTools.uploadProblem("relative.mp4") != nil, "upload: relative refused")
+check(TernTools.uploadProblem("/no/such/file.mp4")?.contains("no such") == true, "upload: missing file")
+check(TernTools.spec("handle_dialog")?.level == .control, "handle_dialog is a control tool")
 print("\n\(passed) passed, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

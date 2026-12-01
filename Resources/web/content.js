@@ -212,7 +212,8 @@
       const extra = !el.matches(INTERACTIVE);
       const role = extra ? ({ CANVAS: 'canvas', IFRAME: 'iframe', VIDEO: 'video', IMG: 'image' }[el.tagName] || el.getAttribute('role') || 'clickable') : roleOf(el);
       let s = `${refOf(el)} ${role} "${clean(extra ? looks(el) : labelOf(el), 70)}"`;
-      if (role === 'canvas' || role === 'iframe') s += ' (inside: screenshot + mouse_click)';
+      if (role === 'canvas') s += ' (inside: screenshot + mouse_click)';
+      if (role === 'iframe') s += ' (its text: page_read · to act inside: screenshot + mouse_click)';
       if (role === 'link') { const h = shortHref(el); if (h) s += ' → ' + h; }
       else if (role === 'checkbox' || role === 'radio' || role === 'switch') s += (el.checked || el.getAttribute('aria-checked') === 'true') ? ' [x]' : ' [ ]';
       else if (role === 'select') s += ` = "${clean(el.selectedOptions?.[0]?.text, 40)}"`;
@@ -321,6 +322,25 @@
     const top = document.elementFromPoint(cx, cy);
     const covered = top && top !== el && !el.contains(top) && !top.contains(el) ? `${roleOf(top)} "${clean(labelOf(top) || looks(top), 40)}"` : '';
     return { x: cx, y: cy, l: r.left, t: r.top, w: r.width, h: r.height, vw: innerWidth, ref: refOf(el), what: `${roleOf(el)} "${clean(labelOf(el) || looks(el), 60)}"`, covered };
+  }
+  // upload_file: the <input type=file> behind a ref (the input itself, inside it, or near it), marked so the page world can click it.
+  function fileTarget({ ref, mark }) {
+    const isFile = (e) => e && e.tagName === 'INPUT' && e.type === 'file';
+    let el = ref ? byRef(ref) : null, inp = null;
+    if (isFile(el)) inp = el;
+    else if (el) {
+      if (el.tagName === 'LABEL' && isFile(el.control)) inp = el.control;
+      for (let a = el; !inp && a && a !== document.documentElement; a = a.parentElement) inp = a.querySelector('input[type=file]');
+    }
+    if (!inp) inp = document.querySelector('input[type=file]');
+    if (!inp) return { found: false };
+    document.querySelectorAll('[data-tern-upload]').forEach((x) => x.removeAttribute('data-tern-upload'));
+    inp.setAttribute('data-tern-upload', mark);
+    return { found: true, multiple: inp.multiple, accept: inp.accept || '', before: inp.files ? inp.files.length : 0 };
+  }
+  function fileCount({ mark }) {
+    const inp = document.querySelector(`[data-tern-upload="${mark}"]`);
+    return inp && inp.files ? Array.from(inp.files).map((f) => `${f.name} (${Math.round(f.size / 1024)} KB)`) : [];
   }
   function at({ x, y }) {
     const el = document.elementFromPoint(x, y);
@@ -572,5 +592,23 @@
     return t;
   }
 
-  window.__tern = { pick, elementInfo, kit, fill, fillOTP, rectOf, at, prepareType, focusEditor, editorText, snapshot, find, click, type, select, press, scroll, waitFor, markdown, pageMetrics, hideFixed, prepareCapture, scan };
+  // Frames inside the page (an Excel / Word document on SharePoint, an embedded app) tell Tern they exist,
+  // so page_read can read their text too — cross-origin frames are out of reach of the top page.
+  function frameText({ max = 20000 } = {}) {
+    if (!document.body || innerWidth * innerHeight < 20000 || document.visibilityState === 'hidden') return null;
+    let text = (document.body.innerText || '').replace(/\n{3,}/g, '\n\n').trim();
+    // Edit boxes (a spreadsheet's formula bar, the Name Box) keep what they show in their value.
+    const boxes = [...document.querySelectorAll('input:not([type=hidden]):not([type=password]), textarea')]
+      .filter((el) => el.value && visible(el)).slice(0, 10)
+      .map((el) => `${clean(el.getAttribute('aria-label') || el.title || el.name || el.id || 'field', 40)}: ${clean(el.value, 500)}`);
+    if (boxes.length) text = boxes.join('\n') + (text ? '\n\n' + text : '');
+    if (!text) return null;
+    return { url: location.href, title: document.title, text: text.length > max ? text.slice(0, max) + '…' : text };
+  }
+  if (!isTop) {
+    const hello = () => post({ type: 'frame' });
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hello, { once: true }); else hello();
+  }
+
+  window.__tern = { frameText, fileTarget, fileCount, pick, elementInfo, kit, fill, fillOTP, rectOf, at, prepareType, focusEditor, editorText, snapshot, find, click, type, select, press, scroll, waitFor, markdown, pageMetrics, hideFixed, prepareCapture, scan };
 })();

@@ -31,8 +31,10 @@ final class Automation: MCPHost {
         NotificationCenter.default.post(name: .ternActivity, object: nil)
     }
 
-    func confirmTool(_ name: String, args: [String: Any], client: String, done: @escaping (Bool) -> Void) {
-        if let u = trustUntil[client], u > Date() { return done(true) }
+    func confirmTool(_ name: String, args: [String: Any], client: String, done: @escaping (String?) -> Void) {
+        if let u = trustUntil[client], u > Date() { return done(nil) }
+        // Nobody can answer the sheet while the Mac is locked — say so at once instead of waiting forever.
+        if Vault.screenLocked() { return done("The Mac is locked, so the user can't approve \(name). Tern → Settings → AI → turn off \"Ask me before every action\" to let AI act while the Mac is locked.") }
         let t = tab(args)
         var what = ([args["url"], args["ref"], args["text"], args["key"], args["action"]].compactMap { $0 as? String }).map { "“\($0.prefix(80))”" }.joined(separator: " ")
         if let x = args["x"], let y = args["y"] { what += (what.isEmpty ? "" : " ") + "at \(x),\(y) of the last screenshot" }
@@ -43,11 +45,22 @@ final class Automation: MCPHost {
         a.showsSuppressionButton = true
         a.suppressionButton?.title = "Allow everything from \(client) for 10 minutes"
         NSApp.activate(ignoringOtherApps: true)
+        var answered = false
         let finish: (NSApplication.ModalResponse) -> Void = { r in
+            guard !answered else { return }
+            answered = true
             if a.suppressionButton?.state == .on && r == .alertFirstButtonReturn { self.trustUntil[client] = Date().addingTimeInterval(600) }
-            done(r == .alertFirstButtonReturn)
+            done(r == .alertFirstButtonReturn ? nil : "The user declined this action.")
         }
-        if let w = app.frontBrowser(includePrivate: false)?.window { a.beginSheetModal(for: w, completionHandler: finish) } else { finish(a.runModal()) }
+        guard let w = app.frontBrowser(includePrivate: false)?.window else { return finish(a.runModal()) }
+        a.beginSheetModal(for: w, completionHandler: finish)
+        // Unanswered for 2 minutes (the user walked away, or the Mac locked meanwhile): take the sheet down and say why.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) {
+            guard !answered else { return }
+            answered = true
+            if a.window.sheetParent != nil { w.endSheet(a.window) }
+            done("No one answered Tern's \"Allow \(name)?\" question within 2 minutes\(Vault.screenLocked() ? " — the Mac is locked" : "").")
+        }
     }
 
     private func tab(_ args: [String: Any]) -> Tab? {
@@ -61,9 +74,30 @@ final class Automation: MCPHost {
 
     private func line(_ t: Tab) -> String { "\(t.displayTitle) — \(t.url?.absoluteString ?? "")" }
 
-    func callTool(_ name: String, args: [String: Any], done: @escaping (ToolResult) -> Void) {
+    func callTool(_ name: String, args: [String: Any], done reply: @escaping (ToolResult) -> Void) {
+        // Every call answers exactly once, and never hangs: a page dialog that stops the page is reported as soon as it opens,
+        // and anything else stuck is cut off (no one may be at the Mac to notice — e.g. it is locked).
+        var replied = false
+        let target = tab(args)
+        let done: (ToolResult) -> Void = { r in if !replied { replied = true; reply(r) } }
+        if name != "handle_dialog", name != "tabs_list" {
+            let started = Date()
+            func watch() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    guard !replied else { return }
+                    if let t = target, let d = t.dialog {
+                        var r = ToolResult.text("\(name) is waiting on a page dialog in \(t.id): \(d.summary). The page is paused until it is answered — call handle_dialog (accept true/false).")
+                        r.target = t.host; return done(r)
+                    }
+                    if Date().timeIntervalSince(started) > 90 { return done(.error("\(name) got no answer from the page in 90 s — try again, or reload the tab.")) }
+                    watch()
+                }
+            }
+            watch()
+        }
         func needTab(_ f: @escaping (Tab) -> Void) {
             guard let t = tab(args) else { return done(.error(args["tab"] != nil ? "No tab \(args["tab"]!) — call tabs_list." : "No open tab. Use tab_open.")) }
+            if let d = t.dialog, name != "handle_dialog" { return done(.error("Tab \(t.id) has a page dialog open: \(d.summary). Answer it first with handle_dialog.")) }
             f(t)
         }
         func js(_ t: Tab, _ fn: String, _ a: [String: Any], vendor: Bool = false, _ ok: @escaping (Any?) -> Void) {
@@ -142,7 +176,7 @@ final class Automation: MCPHost {
             let front = app.frontBrowser(includePrivate: false)
             for (i, w) in wins.enumerated() {
                 if wins.count > 1 { out.append("Window \(i + 1)\(w === front ? " (front)" : ""):") }
-                for t in w.tabs { out.append("\(t.id)\(t === w.current && w === front ? "*" : "") \(line(t))\(t.isAsleep ? " (sleeping)" : "")\(t.pinned ? " (pinned)" : "")") }
+                for t in w.tabs { out.append("\(t.id)\(t === w.current && w === front ? "*" : "") \(line(t))\(t.isAsleep ? " (sleeping)" : "")\(t.dialog.map { " (dialog open: \($0.summary) — handle_dialog)" } ?? "")\(t.pinned ? " (pinned)" : "")") }
             }
             done(.text(out.joined(separator: "\n")))
 
@@ -159,9 +193,15 @@ final class Automation: MCPHost {
                 }
                 if offset > 0, let c = self.mdCache[t.id], c.url == t.url?.absoluteString, c.full == full { return deliver(c.text) }
                 js(t, "markdown", ["full": full, "lean": true], vendor: true) { v in
-                    let md = (v as? [String: Any])?["markdown"] as? String ?? ""
-                    self.mdCache[t.id] = (t.url?.absoluteString ?? "", full, md)
-                    deliver(md)
+                    var md = (v as? [String: Any])?["markdown"] as? String ?? ""
+                    // Text inside frames (an Excel / Word document on SharePoint, embedded apps), which the page itself cannot see.
+                    t.framesText { frames in
+                        for f in frames where !md.contains(f.text) {
+                            md += "\n\n--- inside a frame: \(f.title.isEmpty ? f.url : f.title + " · " + f.url) ---\n\n" + f.text
+                        }
+                        self.mdCache[t.id] = (t.url?.absoluteString ?? "", full, md)
+                        deliver(md)
+                    }
                 }
             }
 
@@ -445,6 +485,47 @@ final class Automation: MCPHost {
             s = Scripts.shared.upsert(s)
             app.frontBrowser(includePrivate: false)?.agent?.scriptsChanged(highlight: s.id)
             done(.text("saved \(s.id) “\(s.name)” for \(s.match), \(s.schedule). It is \(s.enabled ? "ON" : "OFF — tell the user to switch it on in the Scripts list (⚡ in the agent panel), or click Run to try it once")."))
+
+        case "upload_file":
+            needTab { t in
+                let paths = (args["paths"] as? [String]) ?? (args["paths"] as? String).map { [$0] } ?? []
+                guard !paths.isEmpty else { return done(.error("Give paths")) }
+                if let bad = paths.lazy.compactMap({ TernTools.uploadProblem($0) }).first { return done(.error(bad)) }
+                let urls = paths.map { URL(fileURLWithPath: $0).standardizedFileURL }
+                let mark = UUID().uuidString.prefix(8).lowercased()
+                js(t, "fileTarget", ["ref": args["ref"] as? String ?? "", "mark": String(mark)]) { v in
+                    let d = v as? [String: Any] ?? [:]
+                    guard d["found"] as? Bool == true else { return done(.error("No file input on this page — open the site's upload page first (some sites put it inside an iframe)")) }
+                    t.pendingUpload = (urls, Date())
+                    let finish: (String) -> Void = { how in
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                            js(t, "fileCount", ["mark": String(mark)]) { v in
+                                let names = v as? [String] ?? []
+                                if t.pendingUpload != nil { t.pendingUpload = nil; return done(.error("The page did not open its file picker (\(how)). Try the ref of the visible upload button.")) }
+                                var r = ToolResult.text(names.isEmpty ? "files handed to the page's picker (\(how)); the field reports none yet — check the page" : "uploaded into the file field (\(how)): \(names.joined(separator: ", "))"); r.target = t.host; done(r)
+                            }
+                        }
+                    }
+                    // evaluateJavaScript runs as a user gesture, so the page's own file input may open its picker; runOpenPanel then hands over the files.
+                    t.ensureWebView().evaluateJavaScript("(() => { const i = document.querySelector('[data-tern-upload=\"\(mark)\"]'); if (!i) return false; i.click(); return true })()") { _, _ in
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                            if t.pendingUpload == nil { return finish("file input") }
+                            // Fallback: a real click on the upload button.
+                            guard args["ref"] != nil else { return finish("file input") }
+                            shown(t) { wv in centre(t, wv) { p, _ in NativeInput.click(wv, at: p) { finish("real click") } } }
+                        }
+                    }
+                }
+            }
+
+        case "handle_dialog":
+            needTab { t in
+                guard let d = t.dialog else { return done(.text("No dialog is open in \(t.id).")) }
+                let accept = args["accept"] == nil ? true : b("accept")
+                let text = args["text"] as? String
+                d.respond?(accept, d.kind == "prompt" ? text : nil)
+                settle(t, "\(accept ? "accepted" : "dismissed") \(d.summary)\(d.kind == "prompt" && accept ? " with “\(text ?? d.defaultText ?? "")”" : "")", before: t.url)
+            }
 
         case "run_js":
             needTab { t in

@@ -69,6 +69,10 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
         w.allowsMagnification = true
         w.autoresizingMask = [.width, .height]
         if w.responds(to: NSSelectorFromString("setInspectable:")) { w.setValue(true, forKey: "inspectable") }
+        // A locked Mac (or a window under others) would make WebKit treat the page as hidden: timers slowed, no animation
+        // frames, no painting. Pages then hang on "Please wait…", overlays never finish fading, and screenshots show an old
+        // frame. Tern is driven remotely while the Mac is locked, so the page keeps running as if on screen.
+        if w.responds(to: NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")) { w.setValue(false, forKey: "windowOcclusionDetectionEnabled") }
         Web.shared.register(w, self)
         webView = w
         observers = [

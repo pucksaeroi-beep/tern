@@ -44,6 +44,10 @@ final class Web: NSObject, WKScriptMessageHandler {
         c.preferences.javaScriptCanOpenWindowsAutomatically = false
         Web.setPref(c.preferences, "developerExtrasEnabled", true)
         Web.setPref(c.preferences, "fullScreenEnabled", true)
+        // Keep pages running at full speed when no one is looking (locked Mac, see Tab.ensureWebView).
+        Web.setPref(c.preferences, "hiddenPageDOMTimerThrottlingEnabled", false)
+        Web.setPref(c.preferences, "hiddenPageCSSAnimationSuspensionEnabled", false)
+        Web.setPref(c.preferences, "pageVisibilityBasedProcessSuppressionEnabled", false)
         c.defaultWebpagePreferences.allowsContentJavaScript = true
         return c
     }

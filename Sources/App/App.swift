@@ -18,8 +18,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pendingURLs: [URL] = []
     private var launched = false
 
+    /// Keeps macOS from napping Tern while it sits behind other windows or the Mac is locked — it may be driven remotely.
+    private var awake: NSObjectProtocol?
+
     func applicationDidFinishLaunching(_ n: Notification) {
         Shell.loadPath()
+        awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep], reason: "Tern can be controlled remotely")
         NSApp.mainMenu = buildMenu()
         if Store.shared.demo { Demo.seed() }
         restoreSession()

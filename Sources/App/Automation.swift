@@ -310,8 +310,9 @@ final class Automation: MCPHost {
                 if self.hands {
                     return shown(t) { wv in centre(t, wv) { p, d in
                         NativeInput.click(wv, at: p) {
-                            let c = (d["covered"] as? String).flatMap { $0.isEmpty ? nil : " — it was covered by \($0), which got the click" } ?? ""
-                            settle(t, "clicked \(d["ref"] ?? "") \(d["what"] ?? "") with the mouse\(c)", before: before)
+                            var c = (d["covered"] as? String).flatMap { $0.isEmpty ? nil : " — it was covered by \($0), which got the click" } ?? ""
+                            if c.isEmpty, (d["through"] as? Int ?? 0) > 0 { c = " (through a see-through layer that lay over it)" }
+                            t.js("uncover") { _ in settle(t, "clicked \(d["ref"] ?? "") \(d["what"] ?? "") with the mouse\(c)", before: before) }
                         }
                     } }
                 }
@@ -326,6 +327,7 @@ final class Automation: MCPHost {
                         let text = args["text"] as? String ?? "", ref = args["ref"] as? String ?? ""
                         return shown(t) { wv in centre(t, wv) { p, _ in
                             NativeInput.click(wv, at: p) {
+                                t.js("uncover") { _ in }
                                 js(t, "prepareType", ["ref": ref, "append": b("append")]) { v in
                                     let wasEmpty = (v as? [String: Any])?["empty"] as? Bool ?? true
                                     let after: () -> Void = {
@@ -349,6 +351,12 @@ final class Automation: MCPHost {
                 t.js("focusEditor", ["ref": ref]) { r in
                     if case .success(let v) = r, let d = v as? [String: Any], d["editor"] as? Bool == true {
                         return shown(t) { wv in EditorPaste.run(wv, t, ref: ref, text: args["text"] as? String ?? "", append: b("append"), info: d) { done(.text($0)) } }
+                    }
+                    // Rich-text boxes (TikTok captions, post composers) get a real paste, so the app's own state takes the text.
+                    if case .success(let v) = r, let d = v as? [String: Any], d["rich"] as? Bool == true, let text = args["text"] as? String, !text.isEmpty {
+                        return shown(t) { wv in EditorPaste.rich(wv, t, ref: ref, text: text, append: b("append"), fallback: plain) { msg in
+                            if b("submit") { NativeInput.press(wv, "Enter") { _ in settle(t, msg + " and pressed Enter", before: before) } } else { done(.text(msg)) }
+                        } }
                     }
                     plain()
                 }
@@ -512,7 +520,7 @@ final class Automation: MCPHost {
                             if t.pendingUpload == nil { return finish("file input") }
                             // Fallback: a real click on the upload button.
                             guard args["ref"] != nil else { return finish("file input") }
-                            shown(t) { wv in centre(t, wv) { p, _ in NativeInput.click(wv, at: p) { finish("real click") } } }
+                            shown(t) { wv in centre(t, wv) { p, _ in NativeInput.click(wv, at: p) { t.js("uncover") { _ in }; finish("real click") } } }
                         }
                     }
                 }

@@ -224,20 +224,42 @@ extension Snap {
 /// (unless appending), and paste. A real paste keeps indentation and brackets as written, where typing would
 /// be auto-indented and auto-closed. The user's clipboard is put back afterwards.
 enum EditorPaste {
-    static func run(_ wv: WKWebView, _ t: Tab, ref: String, text: String, append: Bool, info: [String: Any], done: @escaping (String) -> Void) {
-        let kind = info["kind"] as? String ?? "code"
+    /// A real ⌘V of `text` into the focused web view; the user's clipboard is put back once the page has taken it.
+    static func pasteKeepingClipboard(_ wv: WKWebView, _ text: String, then: @escaping () -> Void) {
         let pb = NSPasteboard.general
         let saved = pb.pasteboardItems?.compactMap { item -> NSPasteboardItem? in
             let copy = NSPasteboardItem()
             for ty in item.types { if let d = item.data(forType: ty) { copy.setData(d, forType: ty) } }
             return copy
         } ?? []
+        pb.clearContents(); pb.setString(text, forType: .string)
+        NativeInput.focus(wv)
+        NSApp.sendAction(#selector(NSText.paste(_:)), to: wv, from: nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            pb.clearContents(); if !saved.isEmpty { pb.writeObjects(saved) }
+            then()
+        }
+    }
+
+    /// Rich-text boxes (Draft.js, Lexical, ProseMirror…): select what is there (or go to the end) and paste, so the app's own
+    /// state gets the text — setting it from script only changes what is drawn. Falls back to script typing if the paste didn't land.
+    static func rich(_ wv: WKWebView, _ t: Tab, ref: String, text: String, append: Bool, fallback: @escaping () -> Void, done: @escaping (String) -> Void) {
+        t.js("prepareType", ["ref": ref, "append": append]) { _ in
+            pasteKeepingClipboard(wv, text) {
+                t.js("richText", ["ref": ref]) { r in
+                    let squash = { (s: String) in s.replacingOccurrences(of: "\u{00a0}", with: " ").split(whereSeparator: { $0.isWhitespace }).joined(separator: " ") }
+                    let now = squash((try? r.get()) as? String ?? "")
+                    let want = String(squash(text).prefix(40))
+                    if want.isEmpty || now.contains(want) { done("pasted the text into the rich-text box \(ref)") } else { fallback() }
+                }
+            }
+        }
+    }
+
+    static func run(_ wv: WKWebView, _ t: Tab, ref: String, text: String, append: Bool, info: [String: Any], done: @escaping (String) -> Void) {
+        let kind = info["kind"] as? String ?? "code"
         let paste = {
-            pb.clearContents(); pb.setString(text, forType: .string)
-            NativeInput.focus(wv)
-            NSApp.sendAction(#selector(NSText.paste(_:)), to: wv, from: nil)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                pb.clearContents(); if !saved.isEmpty { pb.writeObjects(saved) }
+            pasteKeepingClipboard(wv, text) {
                 t.js("editorText", ["ref": ref]) { r in
                     let now = ((try? r.get()) as? String ?? "").replacingOccurrences(of: "\u{00a0}", with: " ")
                     let first = text.split(separator: "\n").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""

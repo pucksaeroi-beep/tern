@@ -152,6 +152,8 @@ The tools come in three levels:
 - `page_snapshot` lists one control per line, such as `e12 button "Sign in"`, so a click is `click {ref:"e12"}`.
 - Actions report only what changed (`→ t7 now at: …`). Screenshots are scaled-down JPEGs, and you only need them when layout matters.
 
+**Works with no one at the Mac.** Pages keep running while the Mac is locked or Tern is behind other windows, so bot checks finish and screenshots are current. `type` pastes into rich-text boxes (TikTok captions, post composers) so the site really gets the text. Real clicks go through see-through layers lying over a button.
+
 **Safe by default.**
 - Every client needs the bearer token.
 - Private windows are invisible to AI, and passwords are never exposed.
@@ -278,6 +280,7 @@ Tests/main.swift      Test runner (`make test`)
 - **MCP ในตัว** สำหรับ AI: ปิดไว้เป็นค่าเริ่มต้น เปิดได้ใน Settings → AI & MCP
   - ใช้ token และกำหนดสิทธิ์ได้ (Read หรือ Read & control) และตั้งให้ถามก่อนทุก action ได้
   - tool ออกแบบให้ใช้ token น้อย: อ่านหน้าเป็น Markdown แบบย่อ และดูรายการปุ่มบรรทัดละ 1 รายการ
+  - สั่งได้แม้จอ Mac ล็อกอยู่: หน้าเว็บยังทำงานเหมือนเปิดดูอยู่ (หน้าตรวจบอทผ่านได้ ภาพหน้าจอเป็นภาพล่าสุด) พิมพ์แคปชันลงช่องแบบ rich text อย่าง TikTok ได้จริง และคลิกปุ่มที่มีชั้นโปร่งใสบังอยู่ได้
 
 **ติดตั้ง**
 1. ดาวน์โหลด [Tern-mac-arm64.dmg](https://github.com/pucksaeroi-beep/tern/releases/latest/download/Tern-mac-arm64.dmg)

@@ -281,9 +281,17 @@
   function editorInput(ed) {
     return ed.querySelector('.native-edit-context, textarea.inputarea, .inputarea, .cm-content, .CodeMirror textarea, .ace_text-input, textarea, [contenteditable="true"]') || ed;
   }
+  // Rich-text boxes (Draft.js, Lexical, ProseMirror, Slate: TikTok captions, Facebook posts, chat boxes) keep their text in
+  // their own state too: execCommand text shows up but the app never sees it. Tern pastes into them (see RichPaste).
+  const richHost = (el) => {
+    if (!el) return null;
+    if (el.isContentEditable) { let h = el; while (h.parentElement && h.parentElement.isContentEditable) h = h.parentElement; return h; }
+    return el.querySelector && el.querySelector('[contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]');
+  };
+  function richText({ ref }) { const h = richHost(byRef(ref)); return h ? h.innerText : ''; }
   function focusEditor({ ref }) {
     const el = byRef(ref), ed = editorOf(el);
-    if (!ed) return { editor: false };
+    if (!ed) return { editor: false, rich: !!richHost(el) };
     ed.scrollIntoView({ block: 'center' });
     const box = ed.getBoundingClientRect();
     const inp = editorInput(ed);
@@ -299,7 +307,7 @@
   }
 
   function type({ ref, text, submit, append }) {
-    const el = byRef(ref);
+    const el = richHost(byRef(ref)) || byRef(ref);
     el.scrollIntoView({ block: 'center' });
     el.focus();
     if (el.isContentEditable) {
@@ -319,9 +327,33 @@
     let r = el.getBoundingClientRect();
     if (r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) { el.scrollIntoView({ block: 'center', inline: 'center' }); r = el.getBoundingClientRect(); }
     const cx = Math.min(Math.max(r.left + r.width / 2, 1), innerWidth - 1), cy = Math.min(Math.max(r.top + r.height / 2, 1), innerHeight - 1);
-    const top = document.elementFromPoint(cx, cy);
+    let top = document.elementFromPoint(cx, cy);
+    // A see-through layer over the target (a click catcher, an overlay stuck mid-fade) would take the real click.
+    // Let clicks pass through it for this one click; uncover() puts it back.
+    const hits = (t) => !t || t === el || el.contains(t) || t.contains(el);
+    for (let i = 0; i < 6 && !hits(top) && seeThrough(top); i++) {
+      top.setAttribute('data-tern-through', top.style.pointerEvents || '');
+      top.style.setProperty('pointer-events', 'none', 'important');
+      top = document.elementFromPoint(cx, cy);
+    }
+    const through = document.querySelectorAll('[data-tern-through]').length;
     const covered = top && top !== el && !el.contains(top) && !top.contains(el) ? `${roleOf(top)} "${clean(labelOf(top) || looks(top), 40)}"` : '';
-    return { x: cx, y: cy, l: r.left, t: r.top, w: r.width, h: r.height, vw: innerWidth, ref: refOf(el), what: `${roleOf(el)} "${clean(labelOf(el) || looks(el), 60)}"`, covered };
+    return { x: cx, y: cy, l: r.left, t: r.top, w: r.width, h: r.height, vw: innerWidth, ref: refOf(el), what: `${roleOf(el)} "${clean(labelOf(el) || looks(el), 60)}"`, covered, through };
+  }
+  function seeThrough(e) {
+    if (e === document.body || e === document.documentElement || e.tagName === 'IFRAME' || e.tagName === 'CANVAS' || e.tagName === 'VIDEO' || e.tagName === 'IMG') return false;
+    const cs = getComputedStyle(e);
+    if (parseFloat(cs.opacity) < 0.05) return true;
+    const clear = (c) => !c || c === 'transparent' || /rgba\(.*,\s*0(\.0+)?\)$/.test(c);
+    if (!clear(cs.backgroundColor) || cs.backgroundImage !== 'none' || cs.backdropFilter && cs.backdropFilter !== 'none') return false;
+    return !clean(e.innerText || '') && !e.querySelector('img, svg, canvas, video');
+  }
+  function uncover() {
+    document.querySelectorAll('[data-tern-through]').forEach((e) => {
+      const was = e.getAttribute('data-tern-through'); e.removeAttribute('data-tern-through');
+      if (was) e.style.pointerEvents = was; else e.style.removeProperty('pointer-events');
+    });
+    return true;
   }
   // upload_file: the <input type=file> behind a ref (the input itself, inside it, or near it), marked so the page world can click it.
   function fileTarget({ ref, mark }) {
@@ -352,7 +384,7 @@
   }
   /// Before real typing: focus the field and select what is in it, so the keys replace it (or put the caret at the end to append).
   function prepareType({ ref, append }) {
-    const el = byRef(ref);
+    const el = richHost(byRef(ref)) || byRef(ref);
     el.scrollIntoView({ block: 'center' });
     el.focus();
     if (el.isContentEditable) {
@@ -610,5 +642,5 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hello, { once: true }); else hello();
   }
 
-  window.__tern = { frameText, fileTarget, fileCount, pick, elementInfo, kit, fill, fillOTP, rectOf, at, prepareType, focusEditor, editorText, snapshot, find, click, type, select, press, scroll, waitFor, markdown, pageMetrics, hideFixed, prepareCapture, scan };
+  window.__tern = { frameText, fileTarget, fileCount, pick, elementInfo, kit, fill, fillOTP, rectOf, uncover, at, prepareType, focusEditor, editorText, richText, snapshot, find, click, type, select, press, scroll, waitFor, markdown, pageMetrics, hideFixed, prepareCapture, scan };
 })();

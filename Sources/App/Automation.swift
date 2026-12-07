@@ -505,22 +505,23 @@ final class Automation: MCPHost {
                     let d = v as? [String: Any] ?? [:]
                     guard d["found"] as? Bool == true else { return done(.error("No file input on this page — open the site's upload page first (some sites put it inside an iframe)")) }
                     t.pendingUpload = (urls, Date())
-                    let finish: (String) -> Void = { how in
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    // Some pages (Facebook) open the picker a second or more after the click, so wait for runOpenPanel to take the files.
+                    let report: (String, Bool) -> Void = { how, ok in
+                        if !ok { t.pendingUpload = nil; return done(.error("The page did not open its file picker (\(how)). Try the ref of the visible upload button.")) }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                             js(t, "fileCount", ["mark": String(mark)]) { v in
                                 let names = v as? [String] ?? []
-                                if t.pendingUpload != nil { t.pendingUpload = nil; return done(.error("The page did not open its file picker (\(how)). Try the ref of the visible upload button.")) }
                                 var r = ToolResult.text(names.isEmpty ? "files handed to the page's picker (\(how)); the field reports none yet — check the page" : "uploaded into the file field (\(how)): \(names.joined(separator: ", "))"); r.target = t.host; done(r)
                             }
                         }
                     }
                     // evaluateJavaScript runs as a user gesture, so the page's own file input may open its picker; runOpenPanel then hands over the files.
                     t.ensureWebView().evaluateJavaScript("(() => { const i = document.querySelector('[data-tern-upload=\"\(mark)\"]'); if (!i) return false; i.click(); return true })()") { _, _ in
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                            if t.pendingUpload == nil { return finish("file input") }
+                        waitForPicker(t, seconds: 1.5) { ok in
+                            if ok { return report("file input", true) }
                             // Fallback: a real click on the upload button.
-                            guard args["ref"] != nil else { return finish("file input") }
-                            shown(t) { wv in centre(t, wv) { p, _ in NativeInput.click(wv, at: p) { t.js("uncover") { _ in }; finish("real click") } } }
+                            guard args["ref"] != nil else { return waitForPicker(t, seconds: 6.5) { report("file input", $0) } }
+                            shown(t) { wv in centre(t, wv) { p, _ in NativeInput.click(wv, at: p) { t.js("uncover") { _ in }; waitForPicker(t, seconds: 8) { report("real click", $0) } } } }
                         }
                     }
                 }
@@ -555,4 +556,15 @@ final class Automation: MCPHost {
         default: done(.error("Unknown tool \(name)"))
         }
     }
+}
+
+/// Calls back true once the tab's runOpenPanel has taken the pending upload, or false after `seconds`.
+func waitForPicker(_ t: Tab, seconds: Double, _ cb: @escaping (Bool) -> Void) {
+    let end = Date().addingTimeInterval(seconds)
+    func tick() {
+        if t.pendingUpload == nil { return cb(true) }
+        if Date() >= end { return cb(false) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { tick() }
+    }
+    tick()
 }

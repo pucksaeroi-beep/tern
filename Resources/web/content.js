@@ -364,7 +364,12 @@
       if (el.tagName === 'LABEL' && isFile(el.control)) inp = el.control;
       for (let a = el; !inp && a && a !== document.documentElement; a = a.parentElement) inp = a.querySelector('input[type=file]');
     }
-    if (!inp) inp = document.querySelector('input[type=file]');
+    if (!inp) {
+      // No ref: prefer the file field inside the newest open dialog (Facebook's post box), else the first one.
+      const all = Array.from(document.querySelectorAll('input[type=file]'));
+      const inDialog = all.filter((i) => i.closest('[role=dialog],dialog[open],[aria-modal=true]'));
+      inp = inDialog[inDialog.length - 1] || all[0] || null;
+    }
     if (!inp) return { found: false };
     document.querySelectorAll('[data-tern-upload]').forEach((x) => x.removeAttribute('data-tern-upload'));
     inp.setAttribute('data-tern-upload', mark);

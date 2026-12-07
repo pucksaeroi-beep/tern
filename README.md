@@ -45,10 +45,6 @@ Edge has the best vertical tabs, but it's Chromium: a large app that uses more m
 
 ## ✨ Features
 
-<table>
-<tr><td width="50%"><img src="docs/screenshots/newtab.png" alt="New tab page with favorites" /></td>
-<td>
-
 ### Vertical tabs and favorites
 - **Edge-style layout**: tabs, toolbar and favorites share one translucent surface, and the page sits on a rounded card. The current tab is a raised card. Press and drag any toolbar button to move the window; a plain click still clicks it.
 - **Vertical tabs**: **+** right under the last tab opens a new one; drag to reorder, pin, duplicate, move to a new window. **⌥⌘S** collapses them to icons. Like Edge, pointing at the collapsed strip slides the full tab list open over the page and it closes when you move away (turn off in Settings → Tabs to open it only with the button; then pointing at an icon shows the page title and site). Drag the edge to resize.
@@ -56,17 +52,14 @@ Edge has the best vertical tabs, but it's Chromium: a large app that uses more m
 - **Google** is the default search, with suggestions from open tabs, favorites and history.
 - **New windows** and **private windows** (**⇧⌘N**). Sign-in popups open as small windows, as they do in other browsers.
 
-</td></tr>
-<tr><td>
+<p align="center"><img src="docs/screenshots/newtab.png" alt="New tab page with vertical tabs and favorites" width="900" /></p>
 
 ### Tabs that clean up after themselves
 - **Sleeping tabs** free their memory after 30 minutes in the background.
 - **Auto-close after 8 hours unseen.** Pinned tabs and tabs that are playing sound or recording are never closed. A bar offers **Reopen**, and the tabs are also kept in History → Recently Closed.
 - Both times can be changed in Settings → Tabs. Your tabs come back on the next launch.
 
-</td><td><img src="docs/screenshots/collapsed.png" alt="Collapsed tabs and the save-password bar" /></td></tr>
-<tr><td><img src="docs/screenshots/passwords.png" alt="Saved passwords" /><br/><img src="docs/screenshots/codes.png" alt="Quick authenticator codes" width="366" /></td>
-<td>
+<p align="center"><img src="docs/screenshots/collapsed.png" alt="Collapsed tabs and the save-password bar" width="900" /></p>
 
 ### Passwords and authenticator
 - **Save passwords** when you sign in, including two-step logins. Tern **fills them in** next time and can **suggest a strong password** on sign-up forms.
@@ -74,8 +67,7 @@ Edge has the best vertical tabs, but it's Chromium: a large app that uses more m
 - **Import** passwords from an Edge, Chrome, Firefox or Safari CSV (Safari's file brings 2FA codes too). Showing a password requires Touch ID.
 - Everything is encrypted with AES-GCM on your Mac, the key is kept in your Keychain, and none of it is ever shared with AI.
 
-</td></tr>
-<tr><td>
+<p align="center"><img src="docs/screenshots/passwords.png" alt="Saved passwords" width="520" />&nbsp;&nbsp;<img src="docs/screenshots/codes.png" alt="Quick authenticator codes" width="300" /></p>
 
 ### Capture and record
 | | |
@@ -89,9 +81,7 @@ Edge has the best vertical tabs, but it's Chromium: a large app that uses more m
 ### Export as Markdown
 **⇧⌘E** saves the page as `.md`. It takes the main article (via Readability), keeps tables, code and links, and adds front matter. **⌥⇧⌘C** copies the same Markdown to the clipboard.
 
-</td><td><img src="docs/screenshots/guide.png" alt="The built-in guide (Thai and English)" /></td></tr>
-<tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/agent-do-dark.png" /><img src="docs/screenshots/agent-do.png" alt="Agent panel: Do on page, a pointed element and a wide table" /></picture></td>
-<td>
+<p align="center"><img src="docs/screenshots/guide.png" alt="The built-in guide (Thai and English)" width="900" /></p>
 
 ### Agent: chat with the page, or let it do the work
 - **⇧⌘A** or the ✦ button opens a chat about the current page: summarize, translate, explain, compare.
@@ -110,11 +100,9 @@ Edge has the best vertical tabs, but it's Chromium: a large app that uses more m
 - **More MCP servers**: Settings → Agent can give the agent your Claude Code MCP servers (`~/.claude.json`, e.g. filesystem) and servers you list in `servers.json` (stdio or http, the same format as Claude Code). **Add Pelican** connects [Pelican](https://github.com/pucksaeroi-beep/pelican)'s database MCP server with its token.
 - **Code editors**: `type` pastes into Monaco, CodeMirror and Ace editors (e.g. GitLab's new-file editor), so copied code keeps its indentation.
 
-</td></tr>
-</table>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/agent-do-dark.png" /><img src="docs/screenshots/agent-do.png" alt="Agent panel: Do on page finds models with the site's own search and answers with a table" width="900" /></picture></p>
 
 ### ⚡ Automation scripts
-<img src="docs/screenshots/agent-scripts.png" alt="Automation scripts list" width="440" align="right" />
 
 Ask in plain words: *“this site logs me out every 15 minutes — write a script that signs me in again”*. The AI looks at the page, writes a short script and saves it in **⚡ Scripts**, switched **off**. You read it, press **Run now** to try it, and switch it on.
 
@@ -123,7 +111,7 @@ Ask in plain words: *“this site logs me out every 15 minutes — write a scrip
 - **Passwords:** `tern.fillLogin()` fills the password saved in Tern's vault, so neither the script nor the AI ever sees it.
 - **Tabs stay awake:** tabs that a switched-on script needs don't go to sleep.
 
-<br clear="right"/>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/agent-scripts-dark.png" /><img src="docs/screenshots/agent-scripts.png" alt="Automation scripts list" width="520" /></picture></p>
 
 ## 🤖 AI access (MCP)
 
@@ -136,7 +124,7 @@ Tern has its own MCP server (Streamable HTTP on `127.0.0.1`). It's **off by defa
    ```
    Other clients can use **Copy JSON config** instead.
 
-<img src="docs/screenshots/settings-ai.png" alt="AI & MCP settings" width="520" align="right" />
+<p align="center"><img src="docs/screenshots/settings-ai.png" alt="AI & MCP settings" width="640" /></p>
 
 The tools come in three levels:
 
@@ -159,8 +147,6 @@ The tools come in three levels:
 - Private windows are invisible to AI, and passwords are never exposed.
 - **Ask me before every action** shows Allow / Deny for anything that isn't a read.
 - **Recent AI activity** lists every call.
-
-<br clear="right"/>
 
 ## ⌨️ Shortcuts
 

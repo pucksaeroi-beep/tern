@@ -69,8 +69,10 @@ final class Store {
 
 // MARK: - History (SQLite)
 
+/// One serial queue owns the database: visits are written in the background, and typing in the address bar never waits for a search.
 final class History {
     static let shared = History()
+    private let queue = DispatchQueue(label: "tern.history", qos: .userInitiated)
     private var db: OpaquePointer?
     struct Item { let url: String; let title: String; let visits: Int; let last: Date }
 
@@ -78,8 +80,10 @@ final class History {
         let path = Store.shared.dir.appendingPathComponent("history.sqlite").path
         if sqlite3_open(path, &db) != SQLITE_OK { db = nil; return }
         exec("PRAGMA journal_mode=WAL")
+        exec("PRAGMA synchronous=NORMAL")   // with WAL this can't corrupt the file, and a visit no longer waits for the disk
         exec("CREATE TABLE IF NOT EXISTS visits (url TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', visits INTEGER NOT NULL DEFAULT 1, last REAL NOT NULL)")
         exec("CREATE INDEX IF NOT EXISTS visits_last ON visits(last)")
+        exec("CREATE INDEX IF NOT EXISTS visits_count ON visits(visits)")
     }
 
     private func exec(_ sql: String) { sqlite3_exec(db, sql, nil, nil, nil) }
@@ -98,7 +102,7 @@ final class History {
         while sqlite3_step(s) == SQLITE_ROW { row?(s) }
     }
 
-    private func items(_ sql: String, _ bind: [Any]) -> [Item] {
+    private func read(_ sql: String, _ bind: [Any]) -> [Item] {
         var out: [Item] = []
         run(sql, bind) { s in
             out.append(Item(url: String(cString: sqlite3_column_text(s, 0)), title: String(cString: sqlite3_column_text(s, 1)),
@@ -106,31 +110,53 @@ final class History {
         }
         return out
     }
+    private func items(_ sql: String, _ bind: [Any]) -> [Item] { queue.sync { read(sql, bind) } }
 
     static func recordable(_ u: URL?) -> Bool { guard let s = u?.scheme else { return false }; return s == "http" || s == "https" }
 
     func visit(_ url: URL, title: String) {
         guard History.recordable(url) else { return }
-        run("INSERT INTO visits(url,title,visits,last) VALUES(?,?,1,?) ON CONFLICT(url) DO UPDATE SET visits=visits+1, last=excluded.last, title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE title END",
-            [url.absoluteString, title, Date().timeIntervalSince1970])
+        let v: [Any] = [url.absoluteString, title, Date().timeIntervalSince1970]
+        queue.async { self.run("INSERT INTO visits(url,title,visits,last) VALUES(?,?,1,?) ON CONFLICT(url) DO UPDATE SET visits=visits+1, last=excluded.last, title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE title END", v) }
     }
     func setTitle(_ url: URL, _ title: String) {
         guard History.recordable(url), !title.isEmpty else { return }
-        run("UPDATE visits SET title=? WHERE url=?", [title, url.absoluteString])
+        queue.async { self.run("UPDATE visits SET title=? WHERE url=?", [title, url.absoluteString]) }
     }
-    func search(_ q: String, limit: Int = 20) -> [Item] {
+
+    private static let recentSQL = "SELECT url,title,visits,last FROM visits WHERE last < ? ORDER BY last DESC LIMIT ?"
+    private func find(_ q: String, _ limit: Int) -> [Item] {
         let words = q.lowercased().split(separator: " ").prefix(5)
-        if words.isEmpty { return recent(limit: limit) }
-        let cond = words.map { _ in "(lower(url) LIKE ? OR lower(title) LIKE ?)" }.joined(separator: " AND ")
+        if words.isEmpty { return read(History.recentSQL, [1e12, limit]) }
+        // LIKE ignores case for a–z by itself; lower() on every row only made it slower.
+        let cond = words.map { _ in "(url LIKE ? OR title LIKE ?)" }.joined(separator: " AND ")
         var bind: [Any] = []
         for w in words { bind.append("%\(w)%"); bind.append("%\(w)%") }
         bind.append(limit)
-        return items("SELECT url,title,visits,last FROM visits WHERE \(cond) ORDER BY (visits * 1.0) / (1 + (strftime('%s','now') - last) / 86400.0) DESC LIMIT ?", bind)
+        return read("SELECT url,title,visits,last FROM visits WHERE \(cond) ORDER BY (visits * 1.0) / (1 + (strftime('%s','now') - last) / 86400.0) DESC LIMIT ?", bind)
     }
-    func recent(limit: Int = 50, before: Double = 1e12) -> [Item] { items("SELECT url,title,visits,last FROM visits WHERE last < ? ORDER BY last DESC LIMIT ?", [before, limit]) }
+    func search(_ q: String, limit: Int = 20) -> [Item] { queue.sync { find(q, limit) } }
+
+    private let lock = NSLock()
+    private var newest = 0
+    private func ask() -> Int { lock.lock(); defer { lock.unlock() }; newest += 1; return newest }
+    private func isNewest(_ id: Int) -> Bool { lock.lock(); defer { lock.unlock() }; return newest == id }
+    /// For typing: answers on the main thread, and only the newest question gets an answer.
+    func search(_ q: String, limit: Int, then done: @escaping ([Item]) -> Void) {
+        let id = ask()
+        queue.async {
+            guard self.isNewest(id) else { return }   // the next key was already pressed
+            let r = self.find(q, limit)
+            DispatchQueue.main.async { if self.isNewest(id) { done(r) } }
+        }
+    }
+    func cancelSearch() { _ = ask() }
+    func recent(limit: Int = 50, before: Double = 1e12) -> [Item] { items(History.recentSQL, [before, limit]) }
     func top(limit: Int = 8) -> [Item] { items("SELECT url,title,visits,last FROM visits WHERE last > ? ORDER BY visits DESC LIMIT ?", [Date().timeIntervalSince1970 - 30 * 86400, limit]) }
-    func delete(_ url: String) { run("DELETE FROM visits WHERE url=?", [url]) }
-    func clear() { exec("DELETE FROM visits"); exec("VACUUM") }
+    func delete(_ url: String) { queue.sync { run("DELETE FROM visits WHERE url=?", [url]) } }
+    func clear() { queue.sync { exec("DELETE FROM visits"); exec("VACUUM") } }
+    /// Waits for the visits still being written (before quitting).
+    func flush() { queue.sync {} }
 }
 
 // MARK: - Vault (passwords + authenticator), encrypted with a key kept in the macOS Keychain
@@ -262,8 +288,13 @@ final class Vault {
 final class Favicons {
     static let shared = Favicons()
     private var mem: [String: NSImage] = [:]
+    /// Sites without an icon on disk, so a redraw doesn't look again.
+    private var missing: Set<String> = []
     private var loading: Set<String> = []
+    /// The last download per site: pages send their icon on every load, and it is almost always the one Tern has.
+    private var latest: [String: Data] = [:]
     private let dir = Store.shared.dir.appendingPathComponent("favicons")
+    private let work = DispatchQueue(label: "tern.favicons", qos: .utility)
     private init() { try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
 
     static func key(_ url: URL?) -> String? { url?.host.map { HostMatch.normalize($0) } }
@@ -271,10 +302,22 @@ final class Favicons {
     func icon(for url: URL?) -> NSImage? {
         guard let k = Favicons.key(url) else { return nil }
         if let i = mem[k] { return i }
-        let f = dir.appendingPathComponent(k + ".png")
-        if let i = NSImage(contentsOf: f) { mem[k] = i; return i }
-        if let u = url, let s = u.scheme, s.hasPrefix("http") { fetch(URL(string: "\(s)://\(u.host!)/favicon.ico")!, for: k) }
+        if missing.contains(k) { return nil }
+        if let i = NSImage(contentsOf: file(k)) { mem[k] = i; return i }
+        missing.insert(k)
+        if let u = url, let s = u.scheme, s.hasPrefix("http"), !triedLately(k) { fetch(URL(string: "\(s)://\(u.host!)/favicon.ico")!, for: k) }
         return nil
+    }
+
+    /// The saved icon as PNG, for Tern's own pages.
+    func png(host: String) -> Data? { try? Data(contentsOf: file(HostMatch.normalize(host))) }
+
+    private func file(_ k: String) -> URL { dir.appendingPathComponent(k + ".png") }
+    /// A site that had no icon isn't asked again for a week (every launch used to ask all of them).
+    private func mark(_ k: String) -> URL { dir.appendingPathComponent(k + ".none") }
+    private func triedLately(_ k: String) -> Bool {
+        guard let d = (try? FileManager.default.attributesOfItem(atPath: mark(k).path))?[.modificationDate] as? Date else { return false }
+        return Date().timeIntervalSince(d) < 7 * 86400
     }
 
     func fetch(_ icon: URL, for pageURL: URL?) { if let k = Favicons.key(pageURL) { fetch(icon, for: k, force: true) } }
@@ -285,16 +328,21 @@ final class Favicons {
     private func fetch(_ icon: URL, for k: String, force: Bool = false) {
         if loading.contains(k) && !force { return }
         loading.insert(k)
-        session.dataTask(with: icon) { [weak self] d, r, _ in
-            guard let self = self, let d = d, (r as? HTTPURLResponse)?.statusCode ?? 0 < 400 else { return }
-            DispatchQueue.main.async { _ = self.save(d, key: k) }
-        }.resume()
+        // Off the main thread, and not while Tern is still starting: opening the network costs 20 ms.
+        work.asyncAfter(deadline: .now() + (force ? 0 : 1.5)) {
+            self.session.dataTask(with: icon) { [weak self] d, r, e in
+                guard let self = self else { return }
+                let code = (r as? HTTPURLResponse)?.statusCode ?? 0
+                guard let d = d, e == nil, code < 400 else { if code >= 400 { try? Data().write(to: self.mark(k)) }; return }
+                DispatchQueue.main.async { self.save(d, key: k) { ok in if !ok { try? Data().write(to: self.mark(k)) } } }
+            }.resume()
+        }
     }
 
-    /// An icon the page fetched itself (data: URL from the content script).
-    func store(_ d: Data, for pageURL: URL?) -> Bool {
-        guard let k = Favicons.key(pageURL) else { return false }
-        return save(d, key: k)
+    /// An icon the page fetched itself (data: URL from the content script); if it isn't a picture, Tern tries `icon` on its own.
+    func store(_ d: Data, for pageURL: URL?, orFetch icon: URL) {
+        guard let k = Favicons.key(pageURL) else { return }
+        save(d, key: k) { ok in if !ok { self.fetch(icon, for: pageURL) } }
     }
 
     static func decodeDataURL(_ s: String) -> Data? {
@@ -303,24 +351,50 @@ final class Favicons {
         return meta.hasSuffix(";base64") ? Data(base64Encoded: body) : body.removingPercentEncoding.map { Data($0.utf8) }
     }
 
-    private func save(_ d: Data, key k: String) -> Bool {
-        guard let img = NSImage(data: d), img.isValid, img.size.width > 0 else { return false }
-        let out = NSImage(size: NSSize(width: 32, height: 32))
-        out.lockFocus()
-        NSGraphicsContext.current?.imageInterpolation = .high
-        img.draw(in: NSRect(x: 0, y: 0, width: 32, height: 32))
-        out.unlockFocus()
-        mem[k] = out
-        if let t = out.tiffRepresentation, let rep = NSBitmapImageRep(data: t), let png = rep.representation(using: .png, properties: [:]) {
-            try? png.write(to: dir.appendingPathComponent(k + ".png"))
+    /// Decodes, scales and writes off the main thread, and tells the UI only when the icon is new or different.
+    private func save(_ d: Data, key k: String, done: @escaping (Bool) -> Void) {
+        if latest[k] == d, mem[k] != nil { return done(true) }
+        latest[k] = d
+        let f = file(k)
+        work.async {
+            let png = Favicons.scaled(d)
+            let same = png != nil && (try? Data(contentsOf: f)) == png
+            if let p = png, !same { try? p.write(to: f, options: .atomic) }
+            let img = png.flatMap { NSImage(data: $0) }
+            DispatchQueue.main.async {
+                guard let i = img else { self.latest[k] = nil; return done(false) }
+                if !same || self.mem[k] == nil {
+                    self.mem[k] = i; self.missing.remove(k)
+                    NotificationCenter.default.post(name: .ternFavicon, object: k)
+                }
+                done(true)
+            }
         }
-        NotificationCenter.default.post(name: .ternFavicon, object: k)
-        return true
     }
 
+    /// Any picture macOS reads (ICO, PNG, SVG…) → a 32pt PNG at 2x.
+    private static func scaled(_ d: Data) -> Data? {
+        guard let img = NSImage(data: d), img.isValid, img.size.width > 0,
+              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 64, pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        rep.size = NSSize(width: 32, height: 32)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        guard let c = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.current = c
+        c.imageInterpolation = .high
+        img.draw(in: NSRect(x: 0, y: 0, width: 32, height: 32))
+        return rep.representation(using: .png, properties: [:])
+    }
+
+    private static var tiles: [String: NSImage] = [:]
     /// A letter tile for sites without an icon.
     static func placeholder(_ title: String, size: CGFloat = 16) -> NSImage {
+        let id = "\(size)|\(title)"
+        if let i = tiles[id] { return i }
+        if tiles.count > 600 { tiles = [:] }
         let img = NSImage(size: NSSize(width: size, height: size))
+        tiles[id] = img
         img.lockFocus()
         let hue = CGFloat(OTPQuick.hue(title))
         NSColor(hue: hue, saturation: 0.45, brightness: 0.75, alpha: 1).setFill()
@@ -368,9 +442,14 @@ enum Shell {
 
 // MARK: - Small UI helpers
 
+private var symbols: [String: NSImage] = [:]
+/// A symbol image, the same object every time, so setting it again on a button that already shows it costs nothing. Copy before changing it.
 func sym(_ name: String, _ size: CGFloat = 14, _ weight: NSFont.Weight = .regular) -> NSImage? {
-    let i = NSImage(systemSymbolName: name, accessibilityDescription: nil)
-    return i?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size, weight: weight))
+    let k = "\(name)|\(size)|\(weight.rawValue)"
+    if let i = symbols[k] { return i }
+    let i = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size, weight: weight))
+    symbols[k] = i
+    return i
 }
 
 func iconButton(_ symbol: String, _ tip: String, _ target: AnyObject?, _ action: Selector, size: CGFloat = 14) -> NSButton {

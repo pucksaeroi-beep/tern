@@ -58,6 +58,8 @@ public struct Settings: Codable, Equatable {
     public var agentFiles = "off"        // off | read | write | full — Claude Code's own file / terminal tools for the agent
     public var agentClaudeMCP = false    // also give the agent the MCP servers set up in Claude Code (~/.claude.json)
     public var agentMCPOff: [String] = []  // server names switched off
+    public var blockAds = true           // ads and trackers from other companies
+    public var blockOff: [String] = []   // sites (no www.) where nothing is blocked
 
     public init() {}
     public init(from d: Decoder) throws {
@@ -74,6 +76,7 @@ public struct Settings: Codable, Equatable {
         g(.agentWidth, &agentWidth); g(.agentModels, &agentModels); g(.realInput, &realInput)
         g(.agentInstructions, &agentInstructions); g(.siteInstructions, &siteInstructions)
         g(.agentFiles, &agentFiles); g(.agentClaudeMCP, &agentClaudeMCP); g(.agentMCPOff, &agentMCPOff)
+        g(.blockAds, &blockAds); g(.blockOff, &blockOff)
     }
 }
 
@@ -111,11 +114,18 @@ public struct SavedTab: Codable, Equatable {
     public init(url: String, title: String, pinned: Bool, lastViewed: Date) { self.url = url; self.title = title; self.pinned = pinned; self.lastViewed = lastViewed }
 }
 
+/// Two tabs shown side by side, by their place in SavedWindow.tabs.
+public struct SavedSplit: Codable, Equatable {
+    public var left: Int, right: Int, ratio: Double
+    public init(left: Int, right: Int, ratio: Double) { self.left = left; self.right = right; self.ratio = ratio }
+}
+
 public struct SavedWindow: Codable, Equatable {
     public var tabs: [SavedTab]
     public var selected: Int
     public var frame: String?
-    public init(tabs: [SavedTab], selected: Int, frame: String?) { self.tabs = tabs; self.selected = selected; self.frame = frame }
+    public var splits: [SavedSplit]?
+    public init(tabs: [SavedTab], selected: Int, frame: String?, splits: [SavedSplit]? = nil) { self.tabs = tabs; self.selected = selected; self.frame = frame; self.splits = splits }
 }
 
 // MARK: - Favorites

@@ -24,32 +24,61 @@ final class FavoritesBar: NSView, NSMenuDelegate {
         registerForDraggedTypes([.ternFavorite, .URL])
         menu = NSMenu(); menu?.delegate = self
         NotificationCenter.default.addObserver(self, selector: #selector(reload), name: .ternFavorites, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(reload), name: .ternFavicon, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(iconChanged(_:)), name: .ternFavicon, object: nil)
         reload()
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Brings the buttons in line with the favorites. Buttons that stay are kept: making all of them again took 20 ms,
+    /// and used to happen each time any page loaded its icon.
     @objc func reload() {
-        buttons.forEach { $0.removeFromSuperview() }
+        var old = Dictionary(buttons.map { ($0.favID, $0) }, uniquingKeysWith: { a, _ in a })
+        let had = Set(buttons.map { ObjectIdentifier($0) })
         buttons = Store.shared.favorites.map { f in
-            let b = FavButton(title: f.title.isEmpty ? (f.url ?? "") : f.title, target: self, action: #selector(clicked(_:)))
-            b.favID = f.id; b.url = f.url; b.isFolder = f.isFolder
-            b.isBordered = false
-            b.font = .systemFont(ofSize: 12)
-            b.image = f.isFolder ? sym("folder", 12) : (Favicons.shared.icon(for: f.url.flatMap(URL.init)).map(FavoritesBar.small) ?? Favicons.placeholder(f.title, size: 14))
-            b.imagePosition = .imageLeading
-            b.imageHugsTitle = true
-            b.contentTintColor = .secondaryLabelColor
-            b.lineBreakMode = .byTruncatingTail
-            b.toolTip = f.isFolder ? f.title : "\(f.title)\n\(f.url ?? "")"
-            b.identifier = NSUserInterfaceItemIdentifier(f.id)
-            let m = NSMenu(); m.delegate = self; b.menu = m
-            addSubview(b)
+            let b = old.removeValue(forKey: f.id) ?? make()
+            show(f, on: b)
             return b
         }
+        let keep = Set(buttons.map { ObjectIdentifier($0) })
+        subviews.compactMap { $0 as? FavButton }.filter { !keep.contains(ObjectIdentifier($0)) }.forEach { $0.removeFromSuperview() }
         hint.isHidden = !buttons.isEmpty
-        addSubview(dropLine, positioned: .above, relativeTo: nil)
+        if keep != had { addSubview(dropLine, positioned: .above, relativeTo: nil) }
         needsLayout = true
+    }
+
+    private func make() -> FavButton {
+        let b = FavButton(title: "", target: self, action: #selector(clicked(_:)))
+        b.isBordered = false
+        b.font = .systemFont(ofSize: 12)
+        b.imagePosition = .imageLeading
+        b.imageHugsTitle = true
+        b.contentTintColor = .secondaryLabelColor
+        b.lineBreakMode = .byTruncatingTail
+        let m = NSMenu(); m.delegate = self; b.menu = m
+        addSubview(b)
+        return b
+    }
+
+    private func show(_ f: Favorite, on b: FavButton) {
+        let t = f.title.isEmpty ? (f.url ?? "") : f.title
+        guard b.favID != f.id || b.title != t || b.url != f.url || b.isFolder != f.isFolder else { return }
+        b.favID = f.id; b.url = f.url; b.isFolder = f.isFolder
+        b.title = t
+        b.toolTip = f.isFolder ? f.title : "\(f.title)\n\(f.url ?? "")"
+        b.identifier = NSUserInterfaceItemIdentifier(f.id)
+        b.image = FavoritesBar.icon(f)
+        b.fit = nil
+    }
+
+    static func icon(_ f: Favorite) -> NSImage? {
+        f.isFolder ? sym("folder", 12) : (Favicons.shared.icon(for: f.url.flatMap(URL.init)).map(small) ?? Favicons.placeholder(f.title, size: 14))
+    }
+
+    @objc private func iconChanged(_ n: Notification) {
+        guard let k = n.object as? String else { return }
+        for b in buttons where !b.isFolder && Favicons.key(b.url.flatMap(URL.init)) == k {
+            if let i = Favicons.shared.icon(for: b.url.flatMap(URL.init)) { b.image = FavoritesBar.small(i) }
+        }
     }
 
     static func small(_ i: NSImage) -> NSImage { let c = i.copy() as! NSImage; c.size = NSSize(width: 14, height: 14); return c }
@@ -60,8 +89,7 @@ final class FavoritesBar: NSView, NSMenuDelegate {
         let h = bounds.height, maxX = bounds.width - 30
         var hidden = false
         for b in buttons {
-            b.sizeToFit()
-            let w = min(b.frame.width + 14, 180)
+            let w = min(b.fitting + 14, 180)
             if x + w > maxX { b.isHidden = true; hidden = true; continue }
             b.isHidden = false
             b.frame = NSRect(x: x, y: (h - 24) / 2, width: w, height: 24)
@@ -97,7 +125,7 @@ final class FavoritesBar: NSView, NSMenuDelegate {
             let i = NSMenuItem(title: f.title.isEmpty ? (f.url ?? "") : f.title, action: f.isFolder ? nil : #selector(FavoritesBar.menuOpen(_:)), keyEquivalent: "")
             i.target = target
             i.representedObject = f.url
-            i.image = f.isFolder ? sym("folder", 12) : (Favicons.shared.icon(for: f.url.flatMap(URL.init)).map(small) ?? Favicons.placeholder(f.title, size: 14))
+            i.image = icon(f)
             if f.isFolder {
                 i.submenu = menu(for: f.children ?? [], target: target)
                 if f.children?.isEmpty ?? true { i.submenu?.addItem(withTitle: "(empty)", action: nil, keyEquivalent: "") }
@@ -217,6 +245,7 @@ final class FavoritesBar: NSView, NSMenuDelegate {
         if show { showDrop(t); return true }
         return Favorites.move(id, to: t.folder?.favID, at: t.folder == nil ? t.index : nil, in: &Store.shared.favorites)
     }
+    var hovered: [String] { buttons.filter { $0.hover }.map { $0.title } }
     func buttonFrame(_ i: Int) -> NSRect { i < buttons.count ? buttons[i].frame : .zero }
 
     /// A link, tab or address dropped from elsewhere becomes a new favorite.

@@ -25,6 +25,7 @@ final class Web: NSObject, WKScriptMessageHandler {
         let js = Web.text("content.js")
         controller.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
         controller.add(self, contentWorld: world, name: "tern")
+        ContentBlocker.shared.start(controller)
     }
 
     func register(_ wv: WKWebView, _ tab: Tab) { tabs.setObject(tab, forKey: wv) }
@@ -44,6 +45,7 @@ final class Web: NSObject, WKScriptMessageHandler {
         c.preferences.javaScriptCanOpenWindowsAutomatically = false
         Web.setPref(c.preferences, "developerExtrasEnabled", true)
         Web.setPref(c.preferences, "fullScreenEnabled", true)
+        Private.set(c.preferences, "_setAllowsPictureInPictureMediaPlayback:", true)
         // Keep pages running at full speed when no one is looking (locked Mac, see Tab.ensureWebView).
         Web.setPref(c.preferences, "hiddenPageDOMTimerThrottlingEnabled", false)
         Web.setPref(c.preferences, "hiddenPageCSSAnimationSuspensionEnabled", false)
@@ -57,6 +59,30 @@ final class Web: NSObject, WKScriptMessageHandler {
         let cap = key.prefix(1).uppercased() + key.dropFirst()
         if p.responds(to: NSSelectorFromString("set\(cap):")) || p.responds(to: NSSelectorFromString("_set\(cap):")) { p.setValue(v, forKey: key) }
     }
+
+    // MARK: a new tab page, ready before it is asked for
+
+    private var spare: WKWebView?
+    private var warmWork: DispatchWorkItem?
+
+    /// Loads one new tab page out of sight, so ⌘T shows it at once. Only one, and never for private windows.
+    func warmNewTab() {
+        guard spare == nil else { return }
+        let w = WKWebView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800), configuration: configuration(isPrivate: false))
+        w.load(URLRequest(url: URL(string: "tern://newtab")!))
+        spare = w
+    }
+    func takeNewTab() -> WKWebView? {
+        // The next one, once this tab has settled.
+        warmWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.warmNewTab() }
+        warmWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
+        guard let w = spare, !w.isLoading, w.url != nil else { return nil }
+        spare = nil
+        return w
+    }
+    func dropWarmTab() { warmWork?.cancel(); spare?.stopLoading(); spare = nil }
 
     /// Ends the private session (cookies, storage) once the last private window closes.
     func dropPrivateStore() { privateStore = nil }
@@ -102,6 +128,12 @@ final class TernScheme: NSObject, WKURLSchemeHandler {
             let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let body = API.handle(String(path.dropFirst(4)), q, webView)
             return reply(task, url, 200, MCPDispatcher.encode(body), "application/json")
+        }
+        if host == "icon" {
+            // tern://icon/<host>: the site icon Tern already has, so the new tab page doesn't download them all again.
+            if let main = task.request.mainDocumentURL, main.scheme != "tern" { return reply(task, url, 403, Data(), "text/plain") }
+            guard let d = Favicons.shared.png(host: String(path.dropFirst())) else { return reply(task, url, 404, Data(), "text/plain") }
+            return reply(task, url, 200, d, "image/png")
         }
         let file: String
         switch host {

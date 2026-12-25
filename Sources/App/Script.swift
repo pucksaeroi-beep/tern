@@ -8,9 +8,11 @@ final class ScriptRunner {
     unowned let app: AppDelegate
     let steps: [[String: Any]]
     var i = 0
+    private lazy var bench = Bench(app: app)
 
     init(app: AppDelegate, path: String) {
         self.app = app
+        setvbuf(stdout, nil, _IOLBF, 0)   // keep what was printed if a step crashes
         let d = (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()
         steps = (try? JSONSerialization.jsonObject(with: d) as? [[String: Any]]) ?? []
         DispatchQueue.main.asyncAfter(deadline: .now() + (Double(ProcessInfo.processInfo.environment["TERN_SCRIPT_TIMEOUT"] ?? "") ?? 120)) { print("script timeout"); exit(3) }
@@ -21,7 +23,7 @@ final class ScriptRunner {
     func run() { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.next() } }
 
     func next() {
-        guard i < steps.count else { print("script done"); app.saveSessionNow(); exit(0) }
+        guard i < steps.count else { print("script done"); app.saveSessionNow(); History.shared.flush(); exit(0) }
         let s = steps[i]; i += 1
         let go = { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.next() } }
         if let sz = s["size"] as? [Double], let win = w?.window {
@@ -52,6 +54,12 @@ final class ScriptRunner {
             }
             return
         }
+        if let p = s["winshot"] as? String {
+            // What the window server really shows (vibrancy, overlapping views), unlike `shot`, which redraws the views itself.
+            if let win = w?.window, let img = s["all"] as? Bool == true ? WindowServer.app(around: win) : WindowServer.image(of: win), let d = Snap.png(img) { try? d.write(to: URL(fileURLWithPath: p)); print("winshot", p, img.width, img.height) } else { print("winshot failed") }
+            return go()
+        }
+        if let k = s["bench"] as? String { return bench.run(k, s, done: go) }
         if let a = s["do"] as? String { act(a, s); return DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.next() } }
         if let p = s["shot"] as? String {
             let which = s["window"] as? String ?? "browser"
@@ -78,6 +86,39 @@ final class ScriptRunner {
         case "codes": w?.showCodes(nil)
         case "collapse": w?.toggleCollapse()
         case "expandpeek": w?.setPeeking(true)
+        case "under":
+            // Put the window so that the point x,y (from its top left) is under the real pointer: real tracking events, nobody's mouse moves.
+            if let win = w?.window, let x = s["x"] as? Double, let y = s["y"] as? Double {
+                let m = NSEvent.mouseLocation
+                win.setFrameTopLeftPoint(NSPoint(x: m.x - x, y: m.y + y))
+                win.makeKeyAndOrderFront(nil)
+                print("under", x, y, "active", NSApp.isActive, "key", win.isKeyWindow, "loc", win.mouseLocationOutsideOfEventStream)
+            }
+        case "lights":
+            if let b = w?.window?.standardWindowButton(.closeButton), let c = b.superview?.superview { print("lights", s["note"] as? String ?? "", "container", c.frame, "button y", b.frame.origin.y, "in window", b.convert(b.bounds, to: nil).midY, "of", w?.window?.frame.height ?? 0) }
+        case "state":
+            print("state peeking", w?.sidebar.peeking ?? false, "sidebar", w?.sidebar.frame ?? .zero, "favHover", w?.favbar.hovered ?? [], "active", NSApp.isActive)
+        case "burst":
+            // One capture per display frame for `ms`, to look at an animation; "to" opens or closes the strip first.
+            let n = s["n"] as? Int ?? 14, dir = s["dir"] as? String ?? "."
+            if let on = s["peek"] as? Bool { w?.setPeeking(on) }
+            func one(_ i: Int) {
+                guard i < n, let win = w?.window else { return }
+                if let img = WindowServer.image(of: win), let d = Snap.png(img) { try? d.write(to: URL(fileURLWithPath: "\(dir)/burst-\(String(format: "%02d", i)).png")) }
+                print("burst", i, "sidebar w", Int(w?.sidebar.frame.width ?? 0), "layer w", Int(w?.sidebar.layer?.presentation()?.frame.width ?? 0), "peeking", w?.sidebar.peeking ?? false)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { one(i + 1) }
+            }
+            one(0)
+        case "fav-reload": w?.favbar.reload()
+        case "favicon-post": NotificationCenter.default.post(name: .ternFavicon, object: "example.com")
+        case "layers":
+            func dump(_ l: CALayer, _ d: Int) {
+                let v = l.delegate as? NSView
+                print(String(repeating: "  ", count: d) + "\(v.map { String(describing: type(of: $0)) } ?? String(describing: type(of: l))) z=\(l.zPosition) \(l.frame.integral) hidden=\(l.isHidden)")
+                if d < (s["depth"] as? Int ?? 2) { l.sublayers?.forEach { dump($0, d + 1) } }
+            }
+            if let l = w?.root.layer { dump(l, 0) }
+        case "vibrant": w?.root.solidBackground = false; w?.sidebar.solid = false   // the real chrome, for winshot
         case "hovernew": w?.sidebar.footer.hover = true
         case "peek":
             if let sb = w?.sidebar, let c = sb.table.view(atColumn: 0, row: s["row"] as? Int ?? 0, makeIfNecessary: false) as? TabCell { c.mouseEntered(with: NSEvent()) }
@@ -122,8 +163,54 @@ final class ScriptRunner {
             }
         case "fav-dump": print("favs", Store.shared.favorites.map { $0.isFolder ? "[\($0.title): \(($0.children ?? []).map { $0.title }.joined(separator: ", "))]" : $0.title }.joined(separator: " | "))
         case "favorites": app.showFavorites()
+        case "split": w?.toggleSplit()
+        case "split-with": if let b = w, let n = s["n"] as? Int { b.splitWith(b.tabs[n]) }
+        case "split-ratio": w?.currentSplit?.ratio = s["value"] as? Double ?? 0.5; w?.layoutAll()
+        case "split-swap": w?.swapSplit()
+        case "pane":   // clicks into the page on that side, like the user would
+            let sp = w?.currentSplit
+            w?.window?.makeFirstResponder((s["side"] as? String == "left" ? sp?.left : sp?.right)?.webView)
+        case "switcher": if let b = w { Switcher.shared.toggle(b) }; if let q = s["text"] as? String { Switcher.shared.type(q) }
+        case "switcher-pick": Switcher.shared.pick(s["n"] as? Int ?? 0)
+        case "switcher-list": print("switcher", Switcher.shared.items.prefix(8).map { "\($0.kind):\($0.title)" }.joined(separator: " | "))
+        case "tasks": app.showTasks()
+        case "fullscreen": w?.window?.toggleFullScreen(nil)
+        case "move-tab": w?.moveTab(from: s["from"] as? Int ?? 0, to: s["to"] as? Int ?? 0)
+        case "to-window": if let b = w, let n = s["n"] as? Int, let d = b.detach(b.tabs[n]) { app.newWindow(with: d, isPrivate: b.isPrivate) }
+        case "tasks-free": app.tasks?.freeNow()
+        case "reader": w?.toggleReader()
+        case "pip": w?.togglePiP()
+        case "mute": w?.toggleMuteCurrent()
+        case "site-panel": if let b = w { b.showSitePanel(b.toolbar.address.site) }
+        case "site-block": if let h = w?.current?.host { ContentBlocker.set(on: s["on"] as? Bool ?? true, host: h); w?.current?.webView?.reload() }
+        case "close-tab": w?.closeCurrentTab()
+        case "tabs":
+            print("tabs", (w?.tabs ?? []).map { t in "\(t === w?.current ? "*" : "")\(t.host)\(w?.split(of: t) != nil ? "[split]" : "")\(w?.isShown(t) == true ? "[shown]" : "")\(t.isAsleep ? "[asleep]" : "")\(t.muted ? "[muted]" : "")\(t.playing ? "[playing]" : "")\(t.article ? "[article]" : "")\(t.reading ? "[reader]" : "")\(t.inPiP ? "[pip]" : "") blocked=\(t.blocked)" }.joined(separator: " | "))
         default: print("unknown action", a)
         }
+    }
+}
+
+/// The app's own windows as the window server composes them. macOS lets an app capture its own windows without permission.
+/// The function is looked up at run time because new SDKs no longer declare it.
+enum WindowServer {
+    private typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+    static func image(of w: NSWindow) -> CGImage? {
+        guard let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return nil }
+        // optionIncludingWindow = 8; boundsIgnoreFraming = 1 (no shadow) | bestResolution = 8
+        return unsafeBitCast(f, to: Capture.self)(.null, 8, UInt32(w.windowNumber), 9)?.takeRetainedValue()
+    }
+    /// The window with everything of the app that floats over it (tooltips, menus, hover cards).
+    static func app(around w: NSWindow) -> CGImage? {
+        guard let base = image(of: w) else { return nil }
+        let k = CGFloat(base.width) / w.frame.width
+        guard let c = CGContext(data: nil, width: base.width, height: base.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        c.draw(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height))
+        for o in NSApp.windows where o !== w && o.isVisible && o.level.rawValue >= w.level.rawValue {
+            print("  over:", type(of: o), o.frame, "level", o.level.rawValue, o.title)
+            if let i = image(of: o) { c.draw(i, in: CGRect(x: (o.frame.minX - w.frame.minX) * k, y: (o.frame.minY - w.frame.minY) * k, width: o.frame.width * k, height: o.frame.height * k)) }
+        }
+        return c.makeImage()
     }
 }
 

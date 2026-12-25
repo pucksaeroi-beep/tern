@@ -28,9 +28,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if Store.shared.demo { Demo.seed() }
         restoreSession()
         if browsers.isEmpty { newWindow(isPrivate: false) }
+        // After the pass of the run loop that lays the window out and draws it.
+        DispatchQueue.main.async { Bench.firstWindow = Bench.sinceStart() }
         for u in pendingURLs { open(u) }
         pendingURLs = []
         launched = true
+        // The first new tab should be as quick as the next ones, but not at the expense of the page that is loading now.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { Web.shared.warmNewTab() }
+        watchMemory()
         policyTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.applyTabPolicy() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.applyTabPolicy() }
         applyMCP()
@@ -45,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !hasVisibleWindows { newWindow(isPrivate: false) }
         return true
     }
-    func applicationWillTerminate(_ n: Notification) { saveSessionNow() }
+    func applicationWillTerminate(_ n: Notification) { saveSessionNow(); History.shared.flush() }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         if !launched { pendingURLs += urls; return }
@@ -63,11 +68,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: windows
 
     @discardableResult
-    func newWindow(isPrivate: Bool, blank: Bool = false, frame: NSRect? = nil) -> BrowserWindowController {
+    func newWindow(isPrivate: Bool, blank: Bool = false, frame: NSRect? = nil, restoring: SavedWindow? = nil) -> BrowserWindowController {
         let w = BrowserWindowController(app: self, isPrivate: isPrivate, frame: frame)
         if let k = lastKey?.window, frame == nil { w.window?.setFrameTopLeftPoint(NSPoint(x: k.frame.minX + 26, y: k.frame.maxY - 26)) }
         browsers.append(w)
-        if !blank { w.newTab() }
+        if let s = restoring { w.restore(s) } else if !blank { w.newTab() }
         w.showWindow(nil)
         w.window?.makeKeyAndOrderFront(nil)
         w.layoutAll()
@@ -149,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for w in browsers where !w.isPopup {
             var closed: [SavedTab] = []
             for t in w.tabs {
-                let act = TabActivity(lastViewed: t.lastViewed, selected: t === w.current, pinned: t.pinned, loaded: !t.isAsleep, busy: t.playing || t.recording || Scripts.shared.keepsAwake(t))
+                let act = TabActivity(lastViewed: t.lastUsed, selected: w.isShown(t), pinned: t.pinned, loaded: !t.isAsleep, busy: t.busy)
                 switch TabPolicy.decide(act, now: now, sleepAfter: s.sleepMinutes * 60, closeAfter: s.autoCloseHours * 3600) {
                 case .sleep: t.sleep(); w.tabChanged(t)
                 case .close: closed.append(t.saved()); w.close(t)
@@ -163,6 +168,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 })], autoHide: 30)
             }
         }
+    }
+
+    // MARK: memory
+
+    private var pressure: DispatchSourceMemoryPressure?
+    /// When macOS runs short of memory, tabs left alone for 5 minutes go to sleep at once instead of after the usual 30.
+    private func watchMemory() {
+        let p = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        p.setEventHandler { [weak self, weak p] in
+            Web.shared.dropWarmTab()
+            if p?.data.contains(.critical) == true { self?.sleepBackgroundTabs(idle: 300) }
+        }
+        p.resume()
+        pressure = p
+    }
+
+    /// Puts every tab to sleep that isn't on screen, playing, recording, used in the last `idle` seconds or needed by a script. Returns how many.
+    @discardableResult
+    func sleepBackgroundTabs(idle: Double = 0) -> Int {
+        var n = 0
+        for w in browsers where !w.isPopup {
+            for t in w.tabs where !t.isAsleep && !w.isShown(t) && !t.busy && Date().timeIntervalSince(t.lastUsed) >= idle { t.sleep(); w.tabChanged(t); n += 1 }
+        }
+        return n
     }
 
     // MARK: session
@@ -182,9 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func restoreSession() {
         guard Store.shared.settings.restoreSession || Store.shared.demo else { return }
         for sw in Store.shared.loadSession() where !sw.tabs.isEmpty {
-            let w = newWindow(isPrivate: false, blank: true, frame: sw.frame.map { NSRectFromString($0) })
-            for t in sw.tabs { w.addTab(url: URL(string: t.url), title: t.title, pinned: t.pinned, lastViewed: t.lastViewed, background: true) }
-            w.select(min(sw.selected, w.tabs.count - 1))
+            newWindow(isPrivate: false, frame: sw.frame.map { NSRectFromString($0) }, restoring: sw)
         }
     }
 
@@ -241,6 +268,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func showWallet() {
         if walletWin == nil { walletWin = WalletWindow(app: self) }
         walletWin?.show(mode: 0)
+    }
+    private(set) var tasks: TaskManager?
+    @objc func showTasks() {
+        if tasks == nil { tasks = TaskManager(app: self) }
+        tasks?.show()
     }
     private var favWin: FavoritesManager?
     @objc func showFavorites() {
@@ -301,6 +333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(file, "New Tab", #selector(newTabGlobal), "t", target: self)
         add(file, "New Window", #selector(newWindow as () -> Void), "n", target: self)
         add(file, "New Private Window", #selector(newPrivateWindow), "n", [.command, .shift], target: self)
+        add(file, "Quick Switcher…", #selector(BrowserWindowController.showSwitcher), "k", [.command, .shift])
         add(file, "Open Location…", #selector(BrowserWindowController.focusAddress), "l")
         add(file, "Reopen Closed Tab", #selector(reopenClosedTab), "t", [.command, .shift], target: self)
         file.addItem(.separator())
@@ -338,6 +371,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(view, "Collapse / Expand Tabs", #selector(BrowserWindowController.toggleCollapse), "s", [.command, .option])
         add(view, "Favorites Bar", #selector(BrowserWindowController.toggleFavoritesBar), "b", [.command, .shift])
         add(view, "Manage Favorites…", #selector(showFavorites), "b", [.command, .option], target: self)
+        add(view, "Split View", #selector(BrowserWindowController.toggleSplit), "s", [.command, .control])
+        add(view, "Swap Split View Sides", #selector(BrowserWindowController.swapSplit))
+        add(view, "Reader View", #selector(BrowserWindowController.toggleReader), "r", [.command, .option])
+        add(view, "Picture in Picture", #selector(BrowserWindowController.togglePiP), "p", [.command, .control])
+        add(view, "Mute Tab", #selector(BrowserWindowController.toggleMuteCurrent), "m", [.command, .control])
+        view.addItem(.separator())
         add(view, "Agent Panel", #selector(BrowserWindowController.toggleAgent), "a", [.command, .shift])
         view.addItem(.separator())
         add(view, "Web Inspector", #selector(BrowserWindowController.inspect), "i", [.command, .option])
@@ -377,6 +416,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         add(tools, "Manage Authenticator…", #selector(showAuthenticator), target: self)
         add(tools, "Import Passwords from CSV…", #selector(importPasswords), target: self)
         tools.addItem(.separator())
+        add(tools, "Task Manager", #selector(showTasks), "t", [.command, .option], target: self)
         add(tools, "AI Access (MCP)…", #selector(showAISettings), target: self)
         add(tools, "Downloads Folder", #selector(openDownloadsFolder), "l", [.command, .option], target: self)
 

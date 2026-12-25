@@ -79,6 +79,7 @@ final class Automation: MCPHost {
         // and anything else stuck is cut off (no one may be at the Mac to notice — e.g. it is locked).
         var replied = false
         let target = tab(args)
+        if name != "tabs_list" { target?.lastDriven = Date() }
         let done: (ToolResult) -> Void = { r in if !replied { replied = true; reply(r) } }
         if name != "handle_dialog", name != "tabs_list" {
             let started = Date()

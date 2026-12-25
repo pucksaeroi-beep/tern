@@ -82,7 +82,8 @@ final class Toolbar: NSView {
 final class AddressBox: NSView, NSTextFieldDelegate {
     weak var browser: BrowserWindowController?
     let field = AddressField()
-    let site = NSImageView()
+    let site: HoverButton
+    let reader: HoverButton
     let key: HoverButton
     let star: HoverButton
     let zoom = NSButton(title: "", target: nil, action: nil)
@@ -93,6 +94,9 @@ final class AddressBox: NSView, NSTextFieldDelegate {
     override init(frame: NSRect) {
         key = iconButton("key.fill", "Passwords & codes for this site", nil, #selector(BrowserWindowController.showKeyMenu(_:)), size: 12) as! HoverButton
         star = iconButton("star", "Add to favorites (⌘D)", nil, #selector(BrowserWindowController.toggleFavorite), size: 13) as! HoverButton
+        site = iconButton("globe", "About this site", nil, #selector(BrowserWindowController.showSitePanel(_:)), size: 11) as! HoverButton
+        reader = iconButton("doc.plaintext", "Reader view (⌥⌘R)", nil, #selector(BrowserWindowController.toggleReader), size: 13) as! HoverButton
+        reader.isHidden = true
         super.init(frame: frame)
         wantsLayer = true
         layer?.cornerRadius = 9
@@ -105,20 +109,19 @@ final class AddressBox: NSView, NSTextFieldDelegate {
         field.cell?.lineBreakMode = .byTruncatingTail
         field.cell?.usesSingleLineMode = true
         field.box = self
-        site.contentTintColor = .secondaryLabelColor
         zoom.bezelStyle = .inline
         zoom.controlSize = .small
         zoom.font = .systemFont(ofSize: 10, weight: .medium)
         zoom.isHidden = true
         zoom.action = #selector(BrowserWindowController.zoomReset)
         zoom.toolTip = "Reset zoom (⌘0)"
-        [site, field, key, star, zoom].forEach(addSubview)
+        [site, field, reader, key, star, zoom].forEach(addSubview)
         suggestions.onPick = { [weak self] s in self?.go(s) }
     }
     required init?(coder: NSCoder) { fatalError() }
 
     override func viewDidMoveToWindow() {
-        key.target = browser; star.target = browser; zoom.target = browser
+        key.target = browser; star.target = browser; zoom.target = browser; site.target = browser; reader.target = browser
         updateColors()
     }
     override func viewDidChangeEffectiveAppearance() { updateColors() }
@@ -133,10 +136,11 @@ final class AddressBox: NSView, NSTextFieldDelegate {
     override func layout() {
         super.layout()
         let h = bounds.height, w = bounds.width
-        site.frame = NSRect(x: 10, y: (h - 14) / 2, width: 14, height: 14)
+        site.frame = NSRect(x: 4, y: (h - 24) / 2, width: 26, height: 24)
         var r = w - 4
         star.frame = NSRect(x: r - 26, y: (h - 24) / 2, width: 26, height: 24); r -= 26
         if !key.isHidden { key.frame = NSRect(x: r - 26, y: (h - 24) / 2, width: 26, height: 24); r -= 26 }
+        if !reader.isHidden { reader.frame = NSRect(x: r - 26, y: (h - 24) / 2, width: 26, height: 24); r -= 26 }
         if !zoom.isHidden { zoom.sizeToFit(); zoom.frame = NSRect(x: r - zoom.frame.width - 2, y: (h - 18) / 2, width: zoom.frame.width, height: 18); r -= zoom.frame.width + 4 }
         field.frame = NSRect(x: 30, y: (h - 18) / 2, width: max(10, r - 32), height: 18)
     }
@@ -147,6 +151,7 @@ final class AddressBox: NSView, NSTextFieldDelegate {
         if url?.scheme == "tern" { site.image = sym("sparkle", 12) }
         else if isPrivate && (url == nil || field.stringValue.isEmpty) { site.image = sym("eyeglasses", 12) }
         else { site.image = sym(secure ? "lock.fill" : (url?.scheme == "http" || url?.scheme == "https" ? "exclamationmark.triangle" : "globe"), 11) }
+        site.isEnabled = url?.scheme == "https" || url?.scheme == "http"
         site.toolTip = secure ? "Secure connection (HTTPS)" : url?.scheme == "http" ? "Not secure (HTTP)"
             : url?.scheme == "https" ? "Certificate not trusted by macOS — you chose to visit this site anyway" : nil
         field.placeholderString = isPrivate ? "Private window — search or type a URL" : "Search \(Store.shared.engine.name) or type a URL"
@@ -161,30 +166,46 @@ final class AddressBox: NSView, NSTextFieldDelegate {
     func fieldFocused() { editing = true; updateColors() }
 
     func controlTextDidEndEditing(_ n: Notification) {
-        editing = false; updateColors()
+        editing = false; asked = ""; updateColors()
         suggestions.hide()
         if let b = browser { show(url: b.current?.url, secure: b.current?.isSecure ?? false, isPrivate: b.isPrivate) }
     }
 
     func controlTextDidChange(_ n: Notification) {
         let q = field.stringValue
-        if q.trimmingCharacters(in: .whitespaces).isEmpty { suggestions.hide(); return }
-        let local = localSuggestions(q)
-        suggestions.show(local, below: self)
         remoteTask?.cancel()
+        History.shared.cancelSearch()
+        asked = q; local = []; remote = []
+        if q.trimmingCharacters(in: .whitespaces).isEmpty { suggestions.hide(); return }
+        let first = localSuggestions(q)
+        if browser?.isPrivate ?? false { local = first; refreshSuggestions() }
+        else {
+            // The database answers within a few milliseconds, off the main thread; the list is drawn once, with its answer.
+            History.shared.search(q, limit: 8) { [weak self] h in
+                guard let self = self, self.asked == q else { return }
+                self.local = self.with(h, first); self.refreshSuggestions()
+            }
+        }
         guard Store.shared.settings.searchSuggestions, !(browser?.isPrivate ?? false), !q.contains("://"), let u = Store.shared.engine.suggestURL(for: q) else { return }
         remoteTask = URLSession.shared.dataTask(with: u) { [weak self] d, _, _ in
             guard let d = d, let j = try? JSONSerialization.jsonObject(with: d) as? [Any], j.count > 1, let list = j[1] as? [String] else { return }
             DispatchQueue.main.async {
-                guard let self = self, self.field.stringValue == q, self.editing else { return }
-                let have = Set(local.map { $0.title.lowercased() })
-                let extra = list.filter { !have.contains($0.lowercased()) && $0.lowercased() != q.lowercased() }.prefix(4).map {
-                    Suggestion(kind: .search, title: $0, detail: "", url: Store.shared.engine.url(for: $0), tab: nil)
-                }
-                self.suggestions.show(local + extra, below: self)
+                guard let self = self, self.asked == q else { return }
+                self.remote = list
+                if !self.local.isEmpty { self.refreshSuggestions() }
             }
         }
         remoteTask?.resume()
+    }
+
+    /// What was typed, and what is known about it so far: open tabs, favorites and history, then the search engine's ideas.
+    private var asked = "", local: [Suggestion] = [], remote: [String] = []
+    private func refreshSuggestions() {
+        guard editing, field.stringValue == asked else { return }
+        let have = Set(local.map { $0.title.lowercased() })
+        suggestions.show(local + remote.filter { !have.contains($0.lowercased()) && $0.lowercased() != asked.lowercased() }.prefix(4).map {
+            Suggestion(kind: .search, title: $0, detail: "", url: Store.shared.engine.url(for: $0), tab: nil)
+        }, below: self)
     }
 
     func localSuggestions(_ q: String) -> [Suggestion] {
@@ -210,12 +231,14 @@ final class AddressBox: NSView, NSTextFieldDelegate {
             seen.insert(us); out.append(Suggestion(kind: .favorite, title: f.title, detail: us, url: u, tab: nil))
             if out.count >= 6 { break }
         }
-        if !(browser?.isPrivate ?? false) {
-            for h in History.shared.search(q, limit: 8) where !seen.contains(h.url) {
-                seen.insert(h.url)
-                if let u = URL(string: h.url) { out.append(Suggestion(kind: .history, title: h.title.isEmpty ? h.url : h.title, detail: h.url, url: u, tab: nil)) }
-                if out.count >= 8 { break }
-            }
+        return out
+    }
+
+    private func with(_ history: [History.Item], _ list: [Suggestion]) -> [Suggestion] {
+        var out = list, seen = Set(list.compactMap { $0.url?.absoluteString })
+        for h in history where out.count < 8 && !seen.contains(h.url) {
+            seen.insert(h.url)
+            if let u = URL(string: h.url) { out.append(Suggestion(kind: .history, title: h.title.isEmpty ? h.url : h.title, detail: h.url, url: u, tab: nil)) }
         }
         return out
     }
@@ -223,6 +246,7 @@ final class AddressBox: NSView, NSTextFieldDelegate {
     func go(_ s: Suggestion?) {
         let mods = NSApp.currentEvent?.modifierFlags ?? []
         let newTab = mods.contains(.option) || mods.contains(.command)
+        asked = ""
         suggestions.hide()
         guard let b = browser else { return }
         if let s = s, s.kind == .tab, let t = s.tab { b.app.reveal(t); return }
@@ -240,7 +264,7 @@ final class AddressBox: NSView, NSTextFieldDelegate {
         case #selector(NSResponder.insertNewline(_:)):
             go(suggestions.visible && suggestions.selected >= 0 ? suggestions.current : nil); return true
         case #selector(NSResponder.cancelOperation(_:)):
-            if suggestions.visible { suggestions.hide(); return true }
+            if suggestions.visible { asked = ""; suggestions.hide(); return true }
             if let b = browser { editing = false; show(url: b.current?.url, secure: b.current?.isSecure ?? false, isPrivate: b.isPrivate); window?.makeFirstResponder(b.current?.webView) }
             return true
         default: break
@@ -321,6 +345,9 @@ final class SuggestionPanel: NSObject, NSTableViewDataSource, NSTableViewDelegat
 
     func show(_ list: [Suggestion], below v: NSView) {
         items = list
+        // First of all: resizing the panel or the column below makes the table ask for its rows, and with fewer rows than
+        // before it asked for one that was gone — Tern crashed while typing after the window had changed size.
+        table.reloadData()
         selected = -1
         guard let win = v.window, !list.isEmpty else { return hide() }
         if panel == nil { panel = makePanel() }
@@ -330,7 +357,6 @@ final class SuggestionPanel: NSObject, NSTableViewDataSource, NSTableViewDelegat
         p.setFrame(NSRect(x: r.minX, y: r.minY - h - 4, width: r.width, height: h), display: false)
         if let sc = p.contentView?.subviews.first { sc.frame = p.contentView!.bounds.insetBy(dx: 5, dy: 5) }
         table.tableColumns[0].width = r.width - 10
-        table.reloadData()
         if p.parent == nil { win.addChildWindow(p, ordered: .above) }
         p.orderFront(nil)
     }
@@ -346,6 +372,7 @@ final class SuggestionPanel: NSObject, NSTableViewDataSource, NSTableViewDelegat
 
     func numberOfRows(in t: NSTableView) -> Int { items.count }
     func tableView(_ t: NSTableView, viewFor c: NSTableColumn?, row: Int) -> NSView? {
+        guard items.indices.contains(row) else { return nil }
         let s = items[row]
         let v = NSTableCellView()
         let icon = NSImageView()

@@ -15,7 +15,7 @@ SIGN := $(shell security find-identity -p codesigning 2>/dev/null | grep -q '"Lo
 CORE := $(wildcard Sources/Core/*.swift)
 APPSRC := $(wildcard Sources/App/*.swift)
 
-.PHONY: all app run demo test clean icon dist release install
+.PHONY: all app run demo test bench clean icon dist release install
 
 all: app
 
@@ -41,6 +41,10 @@ test:
 	@mkdir -p $(BUILD)
 	$(SWIFTC) $(CORE) Tests/main.swift -o $(BUILD)/tern-tests
 	$(BUILD)/tern-tests
+
+# Speed of the window itself (launch, new tab, tab switch, typing) in a throwaway profile
+bench: app
+	node scripts/bench.mjs
 
 icon:
 	npx electron@39 scripts/render-icon.cjs

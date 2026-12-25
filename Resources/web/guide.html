@@ -5,7 +5,7 @@
 <title>Tern Guide</title>
 <link rel="stylesheet" href="style.css">
 <style>
-  body { display: grid; grid-template-columns: 230px 1fr; min-height: 100vh; }
+  body { display: grid; grid-template-columns: 230px minmax(0, 1fr); min-height: 100vh; }
   nav { position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 26px 14px; border-right: 1px solid var(--line); }
   nav b { display: block; font-size: 18px; margin: 0 8px 14px; }
   nav a { display: block; padding: 5px 9px; border-radius: 7px; color: var(--text); font-size: 13px; }
@@ -24,6 +24,7 @@
   td:first-child { white-space: nowrap; width: 150px; }
   .tip { background: var(--accent-soft); border-radius: 10px; padding: 10px 14px; margin: 10px 0; font-size: 13px; }
   [data-l] { display: none; } body.th [data-l=th], body.en [data-l=en] { display: revert; }
+  @media (max-width: 720px) { body { display: block; } nav { display: none; } main { padding: 24px 20px 60px; } }
   pre { background: var(--code); padding: 10px 12px; border-radius: 8px; overflow-x: auto; font-size: 12px; }
 </style>
 </head>
@@ -34,6 +35,8 @@
   <a href="#tabs"><span data-l="th">แท็บแนวตั้ง</span><span data-l="en">Vertical tabs</span></a>
   <a href="#fav"><span data-l="th">Favorites</span><span data-l="en">Favorites</span></a>
   <a href="#search"><span data-l="th">ค้นหา & address bar</span><span data-l="en">Search & address bar</span></a>
+  <a href="#split"><span data-l="th">แบ่งจอ & สลับเร็ว</span><span data-l="en">Split view & switcher</span></a>
+  <a href="#block"><span data-l="th">บล็อกโฆษณา & โหมดอ่าน</span><span data-l="en">Ad blocker & reader</span></a>
   <a href="#pw"><span data-l="th">รหัสผ่าน</span><span data-l="en">Passwords</span></a>
   <a href="#otp"><span data-l="th">Authenticator</span><span data-l="en">Authenticator</span></a>
   <a href="#cap"><span data-l="th">จับภาพ & อัดวิดีโอ</span><span data-l="en">Capture & record</span></a>
@@ -84,6 +87,30 @@
     <li>Google by default (Bing or DuckDuckGo in Settings). Type words or a URL; <kbd>⌥</kbd>-Enter opens a new tab.</li>
     <li>Suggestions: open tabs (Switch to tab), favorites, history, and Google suggestions.</li>
     <li>The key icon means saved logins or codes for this site; a % chip means the page is zoomed (click to reset). Zoom is remembered per site.</li>
+  </ul></div></section>
+
+  <section id="split"><h2><span data-l="th">แบ่งจอ & สลับเร็ว</span><span data-l="en">Split view & switcher</span></h2>
+  <div class="card"><ul data-l="th">
+    <li><kbd>⌃⌘S</kbd> แบ่งจอเป็นสองแท็บ หรือคลิกขวาที่แท็บ → <b>Show Beside Current Tab</b> คลิกที่หน้าไหน แถบเครื่องมือจะตามหน้านั้น ลากเส้นกลางเพื่อปรับขนาด ดับเบิลคลิกเพื่อแบ่งครึ่ง กด <kbd>⌃⌘S</kbd> อีกครั้งเพื่อเลิกแบ่ง</li>
+    <li><kbd>⇧⌘K</kbd> <b>Quick Switcher</b>: พิมพ์ไม่กี่ตัวอักษรเพื่อไปที่แท็บ, favorite, ประวัติ หรือสั่งคำสั่งในเมนู</li>
+    <li>คลิกรูปลำโพงที่แท็บเพื่อปิดเสียง (<kbd>⌃⌘M</kbd>) และ <kbd>⌃⌘P</kbd> ให้วิดีโอลอยอยู่เหนือแอปอื่น กดซ้ำเพื่อเอากลับ</li>
+  </ul><ul data-l="en">
+    <li><kbd>⌃⌘S</kbd> shows two tabs side by side, or right-click a tab → <b>Show Beside Current Tab</b>. The toolbar follows the page you click. Drag the middle to resize, double-click it for equal halves, press <kbd>⌃⌘S</kbd> again to leave.</li>
+    <li><kbd>⇧⌘K</kbd> <b>Quick Switcher</b>: type a few letters to reach a tab, favorite, page from history or menu command.</li>
+    <li>Click a tab's speaker to mute it (<kbd>⌃⌘M</kbd>). <kbd>⌃⌘P</kbd> floats the video over other apps; press it again to bring it back.</li>
+  </ul></div></section>
+
+  <section id="block"><h2><span data-l="th">บล็อกโฆษณา & โหมดอ่าน</span><span data-l="en">Ad blocker & reader</span></h2>
+  <div class="card"><ul data-l="th">
+    <li>โฆษณาและ tracker จากบริษัทอื่นถูกบล็อกให้เอง ถ้าเว็บไหนทำงานผิดปกติ กด<b>รูปแม่กุญแจ</b>ใน address bar แล้วปิดสวิตช์เฉพาะเว็บนั้น หรือปิดทั้งหมดใน Settings → General</li>
+    <li>ไม่ได้ตัดโฆษณาในวิดีโอ YouTube และไม่บล็อกในหน้าจัดการโฆษณา เช่น AdMob, AdSense, TikTok Ads</li>
+    <li><kbd>⌥⌘R</kbd> <b>โหมดอ่าน</b>: เหลือแค่เนื้อหา ปรับขนาดตัวอักษรและสีพื้นได้ กด <kbd>Esc</kbd> เพื่อออก</li>
+    <li><kbd>⌥⌘T</kbd> <b>Task Manager</b>: ดู RAM / CPU ของแต่ละแท็บ และกด Free Memory Now เพื่อพักแท็บที่ไม่ได้ใช้</li>
+  </ul><ul data-l="en">
+    <li>Ads and trackers from other companies are blocked. If a site misbehaves, click the <b>lock</b> in the address bar and switch it off there, or everywhere in Settings → General.</li>
+    <li>Ads inside YouTube videos stay, and nothing is blocked where you manage ads (AdMob, AdSense, TikTok Ads…).</li>
+    <li><kbd>⌥⌘R</kbd> <b>Reader view</b>: only the article, with your text size and colors. <kbd>Esc</kbd> closes it.</li>
+    <li><kbd>⌥⌘T</kbd> <b>Task Manager</b>: memory and CPU of each tab; Free Memory Now puts unused tabs to sleep.</li>
   </ul></div></section>
 
   <section id="pw"><h2><span data-l="th">รหัสผ่าน</span><span data-l="en">Passwords</span></h2>
@@ -191,6 +218,10 @@
     <tr><td><kbd>⇧⌘E</kbd></td><td>Export Markdown</td></tr>
     <tr><td><kbd>⌥⌘P</kbd> <kbd>⌥⌘O</kbd></td><td>Passwords / Authenticator</td></tr>
     <tr><td><kbd>⌥⌘S</kbd></td><td>Collapse tabs</td></tr>
+    <tr><td><kbd>⇧⌘K</kbd></td><td>Quick Switcher</td></tr>
+    <tr><td><kbd>⌃⌘S</kbd> <kbd>⌥⌘R</kbd></td><td>Split view / Reader view</td></tr>
+    <tr><td><kbd>⌃⌘M</kbd> <kbd>⌃⌘P</kbd></td><td>Mute tab / Picture in Picture</td></tr>
+    <tr><td><kbd>⌥⌘T</kbd></td><td>Task Manager</td></tr>
     <tr><td><kbd>⌘Y</kbd></td><td>History</td></tr>
   </table></div></section>
 

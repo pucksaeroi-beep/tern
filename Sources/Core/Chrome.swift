@@ -54,6 +54,8 @@ public enum ChromeLayout {
     public static let railWidth: CGFloat = 44
     /// Gap between the page card and the window edges, kept thin like Edge.
     public static let cardMargin: CGFloat = 4
+    /// Left edge of a tab row's highlight, collapsed or not (the 32pt square is centred in the rail), so icons keep their place when the strip opens.
+    public static let rowInset: CGFloat = 6
     /// Width the page has to leave free for the tabs. A hover-expanded strip floats over the page, so it reserves only the rail.
     public static func reserved(collapsed: Bool, width: Double) -> CGFloat {
         collapsed ? railWidth : CGFloat(width)
@@ -65,5 +67,16 @@ public enum ChromeLayout {
     /// Height of the tab list: just its rows, so "+" can sit right under the last tab, but never more than the room there is.
     public static func tabListHeight(rows: Int, rowHeight: CGFloat, available: CGFloat) -> CGFloat {
         max(0, min(CGFloat(rows) * rowHeight + 2, available))
+    }
+}
+
+/// Which single row a list gained: lets the tab list insert or remove one row instead of rebuilding all of them.
+public enum TabRows {
+    /// The index of the one element `new` has more than `old` (same order otherwise); nil if more than that changed.
+    public static func inserted<T: Equatable>(_ old: [T], _ new: [T]) -> Int? {
+        guard new.count == old.count + 1 else { return nil }
+        var i = 0
+        while i < old.count && old[i] == new[i] { i += 1 }
+        return Array(old[i...]) == Array(new[(i + 1)...]) ? i : nil
     }
 }

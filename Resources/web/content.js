@@ -104,7 +104,21 @@
     const now = [...document.querySelectorAll('video, audio')].some((m) => !m.paused && !m.muted && m.currentTime > 0);
     if (now !== playing) { playing = now; post({ type: 'media', playing }); }
   };
-  ['play', 'pause', 'ended', 'volumechange'].forEach((ev) => document.addEventListener(ev, () => setTimeout(media, 50), true));
+  // The video to float: the one playing, else the largest that has a picture.
+  const pip = async () => {
+    const vs = [...document.querySelectorAll('video')];
+    const mode = (v) => v.webkitPresentationMode;
+    const out = vs.find((v) => mode(v) === 'picture-in-picture');
+    if (out) { out.webkitSetPresentationMode('inline'); return true; }
+    const area = (v) => { const r = v.getBoundingClientRect(); return r.width * r.height; };
+    const v = vs.filter((x) => x.videoWidth > 0 && area(x) > 0 && x.webkitSupportsPresentationMode?.('picture-in-picture')).sort((a, b) => (b.paused ? 0 : 1) - (a.paused ? 0 : 1) || area(b) - area(a))[0];
+    if (!v) return false;
+    v.webkitSetPresentationMode('picture-in-picture');
+    return true;
+  };
+  // A video that just started is still at 0 s for a moment, so look again a little later.
+  ['play', 'playing', 'pause', 'ended', 'emptied', 'volumechange'].forEach((ev) => document.addEventListener(ev, () => { setTimeout(media, 50); setTimeout(media, 700); }, true));
+  document.addEventListener('webkitpresentationmodechanged', (e) => post({ type: 'pip', on: e.target.webkitPresentationMode === 'picture-in-picture' }), true);
   const icon = () => {
     if (!isTop) return;
     const links = [...document.querySelectorAll('link[rel~="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"]')];
@@ -120,6 +134,97 @@
     }).catch(() => post({ type: 'icon', href }));
   };
   window.addEventListener('load', () => setTimeout(icon, 300));
+
+  // ---------------- reader view ----------------
+  // Several long paragraphs that aren't inside a list of links: worth offering the reader.
+  const looksLikeArticle = () => {
+    let chars = 0, n = 0;
+    for (const p of document.querySelectorAll('p')) {
+      const len = p.textContent.trim().length;
+      if (len < 120 || p.closest('li, nav, footer, aside, form')) continue;
+      n++; chars += len;
+      if (n >= 4 && chars > 1200) return true;
+    }
+    return false;
+  };
+  if (isTop && /^https?:/.test(location.protocol)) {
+    window.addEventListener('load', () => setTimeout(() => { if (looksLikeArticle()) post({ type: 'article' }); }, 500));
+  }
+  const READER_CSS = [
+    ':host { all: initial; }',
+    '.r { position: fixed; inset: 0; overflow-y: auto; background: var(--bg); color: var(--fg); font: var(--size)/1.7 -apple-system-ui-serif, ui-serif, Georgia, "Thonburi", serif; -webkit-font-smoothing: antialiased; --bg: #fff; --fg: #1d1d1f; --dim: #6e6e73; --line: #e3e3e6; --link: #0a66c2; --soft: #f5f5f7; }',
+    '.r.sepia { --bg: #f8f1e3; --fg: #3d3226; --dim: #7d6d58; --line: #e4d8c0; --link: #8a4b08; --soft: #f0e6d2; }',
+    '.r.dark { --bg: #1c1c1e; --fg: #e4e4e6; --dim: #9a9aa0; --line: #38383a; --link: #6cb4ff; --soft: #2a2a2d; color-scheme: dark; }',
+    'main { max-width: 680px; margin: 0 auto; padding: 72px 24px 120px; overflow-wrap: break-word; }',
+    'header { font-family: system-ui, sans-serif; margin-bottom: 1.6em; padding-bottom: 1em; border-bottom: 1px solid var(--line); }',
+    'header h1 { font-size: 1.75em; line-height: 1.25; margin: .2em 0 .4em; letter-spacing: -.01em; }',
+    'header div { color: var(--dim); font-size: 14px; }',
+    'h1, h2, h3, h4 { font-family: system-ui, sans-serif; line-height: 1.3; margin: 1.6em 0 .5em; } h2 { font-size: 1.35em; } h3 { font-size: 1.15em; }',
+    'p { margin: 0 0 1.1em; } a { color: var(--link); } li { margin: .3em 0; }',
+    'img, video, svg, iframe { max-width: 100%; height: auto; border-radius: 8px; } iframe { aspect-ratio: 16/9; width: 100%; border: 0; }',
+    'figure { margin: 1.6em 0; } figcaption { font: 13px/1.5 system-ui, sans-serif; color: var(--dim); margin-top: .5em; }',
+    'pre { background: var(--soft); padding: 14px 16px; border-radius: 8px; overflow-x: auto; font-size: .78em; line-height: 1.55; } code { font-family: ui-monospace, Menlo, monospace; font-size: .88em; } pre code { font-size: 1em; }',
+    'blockquote { margin: 1.4em 0; padding-left: 1em; border-left: 3px solid var(--line); color: var(--dim); }',
+    'table { border-collapse: collapse; display: block; overflow-x: auto; font-size: .85em; } td, th { border: 1px solid var(--line); padding: 6px 10px; text-align: left; } hr { border: 0; border-top: 1px solid var(--line); }',
+    'nav { position: fixed; top: 14px; right: 18px; display: flex; gap: 2px; padding: 4px; border-radius: 10px; background: var(--soft); border: 1px solid var(--line); font: 13px system-ui, sans-serif; z-index: 1; }',
+    'nav button { all: unset; box-sizing: border-box; min-width: 30px; height: 28px; padding: 0 8px; text-align: center; border-radius: 7px; cursor: pointer; color: var(--fg); } nav button:hover, nav button[aria-pressed=true] { background: var(--line); } nav button:focus-visible { outline: 2px solid var(--link); }',
+    '@media (max-width: 440px) { nav [data-theme] { display: none; } }',
+    '@media print { nav { display: none; } .r { position: static; overflow: visible; } }',
+  ];
+  let readerHost = null;
+  const closeReader = () => {
+    if (!readerHost) return;
+    readerHost.host.remove(); document.documentElement.style.overflow = readerHost.overflow;
+    document.removeEventListener('keydown', readerHost.key, true);
+    readerHost = null;
+    post({ type: 'reader', open: false });
+  };
+  const reader = ({ size = 19, theme = 'auto' } = {}) => {
+    if (readerHost) { closeReader(); return { open: false }; }
+    const doc = document.cloneNode(true);
+    const art = new Readability(doc, { charThreshold: 300 }).parse();
+    if (!art || (art.textContent || '').trim().length < 200) throw new Error('There is no article on this page to show in the reader.');
+    const host = document.createElement('tern-reader');
+    host.style.cssText = 'all: initial !important; position: fixed !important; inset: 0 !important; z-index: 2147483647 !important; display: block !important;';
+    const root = host.attachShadow({ mode: 'closed' });
+    const el = (tag, text, parent, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; parent?.append(e); return e; };
+    const style = el('style', '', root);
+    const box = el('div', '', root, 'r'); box.tabIndex = -1;
+    const bar = el('nav', '', box), main = el('main', '', box), head = el('header', '', main);
+    el('div', location.hostname.replace(/^www\./, ''), head);
+    el('h1', art.title || document.title, head);
+    // Thai has no spaces between words, so time it by letters: about 1,000 a minute.
+    const mins = Math.max(1, Math.round((art.textContent || '').trim().length / 1000));
+    el('div', [art.byline, `${mins} min read`].filter(Boolean).join(' · '), head);
+    const body = new DOMParser().parseFromString(art.content, 'text/html').body;
+    body.querySelectorAll('script, style, link, meta, base, form, input, button, object, embed').forEach((n) => n.remove());
+    body.querySelectorAll('iframe').forEach((n) => { if (!/^https:\/\/(www\.)?(youtube(-nocookie)?\.com\/embed|player\.vimeo\.com)\//.test(n.src)) n.remove(); });
+    body.querySelectorAll('*').forEach((n) => [...n.attributes].forEach((a) => {
+      if (/^on|^style$|^class$|^id$|^srcdoc$/i.test(a.name) || (/^(href|src|xlink:href)$/i.test(a.name) && /^\s*(javascript|vbscript):/i.test(a.value))) n.removeAttribute(a.name);
+    }));
+    body.querySelectorAll('img[loading]').forEach((n) => n.removeAttribute('loading'));
+    main.append(...[...body.childNodes].map((n) => document.adoptNode(n)));
+    const themes = ['auto', 'light', 'sepia', 'dark'], names = { auto: 'Auto', light: 'Light', sepia: 'Sepia', dark: 'Dark' };
+    const show = () => {
+      const t = theme === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : theme;
+      box.className = 'r ' + t; box.style.setProperty('--size', size + 'px');
+      bar.querySelectorAll('[data-theme]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.theme === theme)));
+    };
+    const btn = (text, label, fn) => { const b = el('button', text, bar); b.setAttribute('aria-label', label); b.title = label; b.addEventListener('click', () => { fn(); show(); if (readerHost) post({ type: 'reader', open: true, size, theme }); }); return b; };
+    btn('A−', 'Smaller text', () => { size = Math.max(14, size - 1); });
+    btn('A+', 'Larger text', () => { size = Math.min(30, size + 1); });
+    themes.forEach((t) => { btn(names[t], `${names[t]} colors`, () => { theme = t; }).dataset.theme = t; });
+    btn('✕', 'Close reader (Esc)', closeReader);
+    const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeReader(); } };
+    readerHost = { host, key, overflow: document.documentElement.style.overflow };
+    document.documentElement.append(host);
+    READER_CSS.forEach((r) => r.split(/(?<=\}) /).forEach((x) => { try { style.sheet.insertRule(x, style.sheet.cssRules.length); } catch (e) { /* rule this WebKit doesn't know */ } }));
+    document.documentElement.style.overflow = 'hidden';
+    document.addEventListener('keydown', key, true);
+    show(); box.focus();
+    post({ type: 'reader', open: true });
+    return { open: true, chars: art.textContent.length };
+  };
 
   // ---------------- page model for AI tools ----------------
   const refs = new Map();        // e12 → element
@@ -647,5 +752,5 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hello, { once: true }); else hello();
   }
 
-  window.__tern = { frameText, fileTarget, fileCount, pick, elementInfo, kit, fill, fillOTP, rectOf, uncover, at, prepareType, focusEditor, editorText, richText, snapshot, find, click, type, select, press, scroll, waitFor, markdown, pageMetrics, hideFixed, prepareCapture, scan };
+  window.__tern = { pip, reader, frameText, fileTarget, fileCount, pick, elementInfo, kit, fill, fillOTP, rectOf, uncover, at, prepareType, focusEditor, editorText, richText, snapshot, find, click, type, select, press, scroll, waitFor, markdown, pageMetrics, hideFixed, prepareCapture, scan };
 })();

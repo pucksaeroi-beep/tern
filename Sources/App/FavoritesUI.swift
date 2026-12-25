@@ -172,6 +172,9 @@ final class FavButton: HoverButton, NSDraggingSource {
     var favID = ""
     var url: String?
     var isFolder = false
+    /// Its natural width, measured once per title.
+    var fit: CGFloat?
+    var fitting: CGFloat { if let f = fit { return f }; let w = fittingSize.width; fit = w; return w }
 
     override func mouseDown(with e: NSEvent) {
         guard let w = window, isEnabled else { return super.mouseDown(with: e) }
@@ -254,7 +257,7 @@ final class FavoritesManager: NSWindowController, NSOutlineViewDataSource, NSOut
         w.contentView = v
         w.center()
         NotificationCenter.default.addObserver(self, selector: #selector(reload), name: .ternFavorites, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(reload), name: .ternFavicon, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(iconChanged), name: .ternFavicon, object: nil)
         reload()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -262,6 +265,7 @@ final class FavoritesManager: NSWindowController, NSOutlineViewDataSource, NSOut
     func show() { showWindow(nil); window?.makeKeyAndOrderFront(nil); reload() }
 
     @objc func reload() { outline.reloadData() }
+    @objc private func iconChanged() { if window?.isVisible == true { reload() } }
 
     private func key(_ id: String) -> NSString { if let k = keys[id] { return k }; let k = id as NSString; keys[id] = k; return k }
     private func fav(_ item: Any?) -> Favorite? { (item as? NSString).flatMap { Favorites.node($0 as String, in: Store.shared.favorites) } }

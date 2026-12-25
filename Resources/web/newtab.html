@@ -40,7 +40,8 @@
   </form>
   <h2 id="fh">Favorites</h2>
   <div class="grid" id="favs"></div>
-  <h2 id="th">Most visited</h2>
+  <p class="empty" id="nofavs" hidden>Press ⌘D on any page to add it here and to the favorites bar.</p>
+  <h2 id="th" hidden>Most visited</h2>
   <div class="grid" id="top"></div>
 </main>
 <footer><a href="tern://guide">Guide</a> · <a href="tern://history">History</a> · <span id="ver"></span></footer>
@@ -65,28 +66,38 @@ function tile(it) {
   a.className = 'tile'; a.href = it.url; a.title = it.title + '\n' + it.url;
   a.innerHTML = `<div class="ico"><span style="background:hsl(${hue} 45% 52%)">${esc(letter)}</span></div><small>${esc(it.title || host)}</small>`;
   if (host && /^https?:/.test(it.url)) {
+    // Icons Tern saved while browsing; a site without one keeps its letter.
     const img = new Image();
-    img.onload = () => { if (img.naturalWidth > 1) { const ico = a.querySelector('.ico'); ico.innerHTML = ''; ico.appendChild(img); } };
-    img.src = new URL('/favicon.ico', it.url).href;
+    img.onload = () => { const ico = a.querySelector('.ico'); ico.innerHTML = ''; ico.appendChild(img); };
+    img.src = 'tern://icon/' + host;
   }
   return a;
 }
-fetch('/api/newtab').then((r) => r.json()).then((d) => {
-  const q = document.getElementById('q');
+const $ = (id) => document.getElementById(id);
+let shown = '';
+/// Fills the page. Tern calls it again when a page it had ready is used, so the lists are never old.
+async function refresh() {
+  const text = await (await fetch('/api/newtab')).text();
+  if (text === shown) return;
+  shown = text;
+  const d = JSON.parse(text);
+  const q = $('q');
   q.placeholder = `Search ${d.engine} or type a URL`;
-  document.getElementById('f').onsubmit = (e) => {
+  $('f').onsubmit = (e) => {
     e.preventDefault();
     const v = q.value.trim(); if (!v) return;
     const looksUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(v) || (/^[^\s]+\.[a-z]{2,}(\/|:|$)/i.test(v) && !/\s/.test(v)) || /^localhost(:\d+)?/.test(v);
     location.href = looksUrl ? (/^[a-z][a-z0-9+.-]*:\/\//i.test(v) ? v : 'https://' + v) : d.template.replace('%s', encodeURIComponent(v));
   };
-  const favs = document.getElementById('favs'), top = document.getElementById('top');
-  if (d.favorites.length) d.favorites.forEach((f) => favs.appendChild(tile(f))); else favs.outerHTML = '<p class="empty">Press ⌘D on any page to add it here and to the favorites bar.</p>';
   const favUrls = new Set(d.favorites.map((f) => f.url));
-  const t = d.top.filter((x) => !favUrls.has(x.url));
-  if (t.length) t.forEach((f) => top.appendChild(tile(f))); else { document.getElementById('th').remove(); top.remove(); }
-});
-fetch('/api/info').then((r) => r.json()).then((d) => { document.getElementById('ver').textContent = 'Tern ' + d.version; });
+  const top = d.top.filter((x) => !favUrls.has(x.url));
+  $('favs').replaceChildren(...d.favorites.map(tile));
+  $('nofavs').hidden = d.favorites.length > 0;
+  $('top').replaceChildren(...top.map(tile));
+  $('th').hidden = !top.length;
+}
+refresh();
+fetch('/api/info').then((r) => r.json()).then((d) => { $('ver').textContent = 'Tern ' + d.version; });
 </script>
 </body>
 </html>

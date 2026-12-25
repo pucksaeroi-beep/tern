@@ -61,6 +61,20 @@ Edge has the best vertical tabs, but it's Chromium: a large app that uses more m
 
 <p align="center"><img src="docs/screenshots/collapsed.png" alt="Collapsed tabs and the save-password bar" width="900" /></p>
 
+### Faster pages, less clutter
+- **Ad and tracker blocker**, on by default. A short built-in list of ad networks and trackers is compiled by WebKit itself, so nothing slows down. Only requests to *other* companies are blocked; sign-in with Google or Facebook and captchas keep working. Click the **lock** in the address bar to see how much was blocked and to switch it off for a site. YouTube and the consoles where you manage ads are left alone, so ads inside YouTube videos are not removed.
+- **Reader view** (**⌥⌘R**, or the page button in an article's address bar): just the text and pictures, with your text size and light, sepia or dark colors.
+- **Task Manager** (**⌥⌘T**): memory and CPU of every tab, with **Sleep Tab** and **Free Memory Now**.
+
+### Two pages at once, and everything one shortcut away
+- **Split view** (**⌃⌘S**, or right-click a tab → Show Beside Current Tab): two tabs side by side. Click a page to make the toolbar, find and the agent follow it; drag the middle to resize, double-click it for equal halves. Pairs come back after a restart.
+- **Quick Switcher** (**⇧⌘K**): type a few letters to jump to an open tab, a favorite, a page from history or any menu command.
+- **Mute a tab** by clicking its speaker (**⌃⌘M** for the current tab), and float a video over other apps with **Picture in Picture** (**⌃⌘P**).
+
+<img src="docs/screenshots/split.png" alt="Two pages side by side in split view" width="900" />
+
+<img src="docs/screenshots/switcher.png" alt="The Quick Switcher finding tabs, favorites and commands" width="900" />
+
 ### Passwords and authenticator
 - **Save passwords** when you sign in, including two-step logins. Tern **fills them in** next time and can **suggest a strong password** on sign-up forms.
 - A built-in **authenticator** for TOTP 2FA codes, **two clicks from any page**: click the shield in the toolbar (or press ⌥⌘O), then click a code. It's copied, and filled in when the page asks for one. Accounts for the current site come first. Add an account by scanning the QR code on the current page or from an image, or by pasting a setup key or `otpauth://` link. Codes fill in on the site.
@@ -159,6 +173,9 @@ The tools come in three levels:
 | ⌘F · ⌘G | Find (highlights every match, also across styled parts of a name, on sites that block text selection, e.g. Jenkins) · next match | ⌘+ ⌘− ⌘0 | Zoom (remembered per site) |
 | ⇧⌘A | Agent panel | ⇧⌘E · ⌥⇧⌘C | Export / copy Markdown |
 | ⌥⌘4 · ⌥⌘5 | Screenshot · full page | ⌥⌘6 · ⌥⌘7 · ⌥⌘8 | Record tab · scroll · screen |
+| ⇧⌘K | Quick Switcher | ⌃⌘S | Split view |
+| ⌥⌘R | Reader view | ⌥⌘T | Task Manager |
+| ⌃⌘M | Mute tab | ⌃⌘P | Picture in Picture |
 | ⌥⌘P · ⌥⌘O | Passwords · authenticator codes | ⌥⌘I | Web Inspector |
 
 The in-app **Guide** (Help → Tern Guide) explains every feature in Thai and English.
@@ -201,6 +218,8 @@ Sources/Core/         Pure logic, shared with the tests
   Address.swift       Address bar → URL or search, search engines, host matching
   Models.swift        Settings, tabs policy, favorites (+ Edge import), vault + AES-GCM, CSV
   AgentCore.swift     Chat history + Markdown export, model names, automation script rules
+  Blocker.swift       Ad and tracker list → WebKit content rules
+  Chrome.swift        Window sizes, tab list changes      Fuzzy.swift   Quick Switcher matching, split widths
   MCP.swift           Tool catalog, JSON-RPC dispatcher, tiny HTTP server (Network.framework)
 Sources/App/          AppKit app
   App.swift           Windows, menus, session, sleep/auto-close timer, MCP lifecycle
@@ -216,6 +235,9 @@ Sources/App/          AppKit app
   Automation.swift    MCP tool implementations
   Input.swift         Mouse & keyboard mode: real mouse, wheel and key events into a tab, screenshot grid
   Windows.swift       Settings, Passwords & Authenticator
+  Shield.swift        Ad blocker, site panel (the lock)    Switcher.swift   Quick Switcher (⇧⌘K)
+  Tasks.swift         Task Manager (memory and CPU per tab)
+  Bench.swift         Speed measurements (`make bench`)
   Codes.swift         Quick authenticator popover (toolbar shield, ⌥⌘O)
   Web.swift           Shared WebKit setup, isolated script world, tern:// pages
 Resources/web/        content.js (page helper), new tab, history, guide, agent UI, vendor libs
@@ -238,6 +260,12 @@ Tests/main.swift      Test runner (`make test`)
 - **ค้นหาในหน้า (⌘F)** ไฮไลต์ทุกคำที่เจอ ใช้ได้กับเว็บที่ห้ามเลือกข้อความหรือแก้ฟังก์ชันค้นหาของเบราว์เซอร์ (เช่น Jenkins)
 - **Google** เป็นเครื่องมือค้นหาเริ่มต้น
 - **หน้าต่างใหม่** และ **หน้าต่าง Private** ใช้ได้ตามปกติ
+- **บล็อกโฆษณาและ tracker** เปิดไว้ให้แล้ว หน้าเว็บโหลดน้อยลง ล็อกอินด้วย Google / Facebook และ captcha ยังใช้ได้ กด**รูปแม่กุญแจ**ใน address bar เพื่อดูจำนวนที่บล็อก หรือปิดเฉพาะเว็บนั้น (ไม่ได้ตัดโฆษณาในวิดีโอ YouTube)
+- **แบ่งจอสองแท็บ** (⌃⌘S หรือคลิกขวาที่แท็บ → Show Beside Current Tab) ลากเส้นกลางเพื่อปรับขนาด
+- **Quick Switcher** (⇧⌘K) พิมพ์ไม่กี่ตัวอักษรเพื่อไปที่แท็บ, favorite, ประวัติ หรือสั่งคำสั่งในเมนู
+- **โหมดอ่าน** (⌥⌘R) เหลือแค่เนื้อหา ปรับขนาดตัวอักษรและสีพื้นได้
+- **Task Manager** (⌥⌘T) ดู RAM / CPU ของแต่ละแท็บ พร้อมปุ่ม Free Memory Now
+- **ปิดเสียงแท็บ** โดยคลิกรูปลำโพง (⌃⌘M) และ **วิดีโอลอย** Picture in Picture (⌃⌘P)
 - **แท็บหลับอัตโนมัติ** เมื่ออยู่เบื้องหลังเกิน 30 นาที เพื่อคืน RAM
 - **ปิดแท็บเองถ้าไม่ได้เปิดดูเกิน 8 ชม.** ยกเว้นแท็บที่ Pin, กำลังเล่นเสียง หรือกำลังอัด จะมีแถบแจ้งพร้อมปุ่ม Reopen
 - **จับภาพและอัดวิดีโอในตัว**:

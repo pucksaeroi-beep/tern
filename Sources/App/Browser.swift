@@ -14,7 +14,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private(set) var sidebar: TabSidebar!
     private(set) var toolbar: Toolbar!
     private(set) var favbar: FavoritesBar!
+    /// The page's card; in split view the left one, with `rightHost` beside it.
     let contentHost = NSView()
+    let rightHost = NSView()
+    private let splitter = SplitDivider()
+    private var splits: [Split] = []
+    /// The web views on screen now.
+    private var onScreen: [WKWebView] = []
+    private var responderWatch: NSKeyValueObservation?
     private var infobars: [Infobar] = []
     private(set) var findBar: FindBar?
     private(set) var agent: AgentPanel?
@@ -39,10 +46,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         toolbar = Toolbar(browser: self)
         favbar = FavoritesBar(browser: self)
         root.browser = self
-        root.addSubview(contentHost)
-        root.addSubview(toolbar)
-        root.addSubview(favbar)
-        // The tab strip sits above the page and toolbar, so a hover-expanded strip can float over them.
+        [contentHost, rightHost, splitter, toolbar, favbar].forEach(root.stage.addSubview)
+        rightHost.isHidden = true; splitter.isHidden = true
+        splitter.browser = self
+        // The tab strip sits above the stage (page, toolbar, favorites bar), so a hover-expanded strip can float over them.
         root.addSubview(sidebar)
         root.addSubview(divider)
         divider.browser = self
@@ -50,7 +57,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         contentHost.layer?.cornerRadius = BrowserWindowController.cardRadius
         contentHost.layer?.masksToBounds = true
         contentHost.layer?.borderWidth = 0.5
-        root.cards = [contentHost]
+        root.cards = [contentHost, rightHost]
         w.contentView = root
         if frame == nil { w.center() }
         if popup { w.setContentSize(rect.size) }
@@ -62,6 +69,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(downloadsChanged), name: .ternDownloads, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(favoritesChanged), name: .ternFavorites, object: nil)
         toolbar.downloads.isHidden = Downloads.shared.items.isEmpty
+        holdTrafficLights()
+        // Clicking into the other page of a split makes its tab the current one.
+        responderWatch = w.observe(\.firstResponder) { [weak self] w, _ in
+            guard let self = self, let s = self.currentSplit, let v = w.firstResponder as? NSView else { return }
+            for t in [s.left, s.right] { if let t = t, t !== self.current, let wv = t.webView, v.isDescendant(of: wv) { self.focusPane(t) } }
+        }
         if app.scripted { root.solidBackground = true; sidebar.solid = true }
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -69,21 +82,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     static let cardMargin: CGFloat = ChromeLayout.cardMargin
     static let cardRadius: CGFloat = 8
 
-    var sidebarWidth: CGFloat {
-        if isPopup { return 0 }
-        return ChromeLayout.reserved(collapsed: sidebar.collapsed, width: Store.shared.settings.sidebarWidth)
-    }
+    /// The tab strip's width while its edge is being dragged.
+    var liveSidebarWidth: CGFloat?
+    private var fullSidebarWidth: Double { liveSidebarWidth.map { Double($0) } ?? Store.shared.settings.sidebarWidth }
+    var sidebarWidth: CGFloat { isPopup ? 0 : ChromeLayout.reserved(collapsed: sidebar.collapsed, width: fullSidebarWidth) }
+
+    private var stripWidth: CGFloat { ChromeLayout.shown(collapsed: sidebar.collapsed, peeking: sidebar.peeking, width: fullSidebarWidth) }
 
     /// Open or close the collapsed tab strip over the page (hover to expand, like Edge).
     func setPeeking(_ on: Bool) {
-        guard sidebar.peeking != on, !isPopup else { return }
-        sidebar.peeking = on
-        let w = ChromeLayout.shown(collapsed: sidebar.collapsed, peeking: on, width: Store.shared.settings.sidebarWidth)
-        NSAnimationContext.runAnimationGroup { c in
-            c.duration = 0.14
-            c.allowsImplicitAnimation = true
-            sidebar.animator().frame.size.width = w
-        }
+        guard sidebar.peeking != on, sidebar.collapsed, !isPopup else { return }
+        root.covered = 0   // whole again while the strip moves
+        sidebar.slide(open: on, to: ChromeLayout.shown(collapsed: true, peeking: on, width: Store.shared.settings.sidebarWidth)) { [weak self] in self?.layoutAll() }
     }
 
     func layoutAll() {
@@ -93,7 +103,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let aw: CGFloat = agent.map { $0.isHidden ? 0 : min($0.width, $0.maxWidth()) } ?? 0
         sidebar.isHidden = isPopup
         sidebar.headerHeight = 40
-        sidebar.frame = NSRect(x: 0, y: 0, width: ChromeLayout.shown(collapsed: sidebar.collapsed, peeking: sidebar.peeking, width: Store.shared.settings.sidebarWidth), height: b.height)
+        if sidebar.sliding { sidebar.frame.size.height = b.height } else { sidebar.frame = NSRect(x: 0, y: 0, width: stripWidth, height: b.height) }
+        root.covered = sidebar.peeking && !sidebar.sliding ? stripWidth : 0
         divider.frame = NSRect(x: sw - 3, y: 0, width: 6, height: b.height)
         divider.isHidden = isPopup || sidebar.collapsed
         let mx = sw, mw = b.width - sw - aw
@@ -111,15 +122,44 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let cardRight = aw > 0 ? m / 2 : m
         contentHost.layer?.cornerRadius = m > 0 ? BrowserWindowController.cardRadius : 0
         let left: CGFloat = isPopup ? m : 0   // the tab strip already spaces the card from the left edge
-        contentHost.frame = NSRect(x: mx + left, y: m, width: max(0, mw - cardRight - left), height: max(0, top - m))
-        current?.webView?.frame = contentHost.bounds
-        if let f = findBar { f.frame = NSRect(x: contentHost.frame.maxX - 372, y: top - 48, width: 360, height: 40) }
+        let card = NSRect(x: mx + left, y: m, width: max(0, mw - cardRight - left), height: max(0, top - m))
+        let s = currentSplit
+        rightHost.isHidden = s == nil; splitter.isHidden = s == nil
+        if let s = s {
+            let w = SplitLayout.widths(total: card.width, ratio: s.ratio)
+            contentHost.frame = NSRect(x: card.minX, y: card.minY, width: w.left, height: card.height)
+            splitter.frame = NSRect(x: card.minX + w.left, y: card.minY, width: SplitLayout.gap, height: card.height)
+            rightHost.frame = NSRect(x: card.maxX - w.right, y: card.minY, width: w.right, height: card.height)
+            rightHost.layer?.cornerRadius = contentHost.layer?.cornerRadius ?? 0
+            s.left?.webView?.frame = contentHost.bounds
+            s.right?.webView?.frame = rightHost.bounds
+        } else {
+            contentHost.frame = card
+            current?.webView?.frame = contentHost.bounds
+        }
+        let host = s != nil && s?.right === current ? rightHost : contentHost
+        if let f = findBar { let w = min(360, host.frame.width - 24); f.frame = NSRect(x: host.frame.maxX - w - 12, y: top - 48, width: w, height: 40) }
         if let a = agent, !a.isHidden { a.frame = NSRect(x: b.width - aw + m / 2, y: m, width: aw - m - m / 2, height: b.height - 2 * m) }
         if !full && !isPopup { positionTrafficLights() }
     }
 
+    /// AppKit lays its title bar out again whenever the window's title changes (every tab switch), which made the traffic lights
+    /// jump 4 points up until something else moved.
+    private func holdTrafficLights() {
+        guard !isPopup, let b = window?.standardWindowButton(.closeButton), let c = b.superview?.superview else { return }
+        for v in [b, c] {
+            v.postsFrameChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(titleBarMoved), name: NSView.frameDidChangeNotification, object: v)
+        }
+    }
+    private var placingLights = false
+    /// Not from inside AppKit's own layout, which would win: the window's next layout pass, still before anything is drawn.
+    @objc private func titleBarMoved() { if !placingLights { root.needsLayout = true } }
+
     func positionTrafficLights() {
         guard let w = window, let close = w.standardWindowButton(.closeButton), let container = close.superview?.superview else { return }
+        placingLights = true
+        defer { placingLights = false }
         let h: CGFloat = 40
         var f = container.frame
         f.size.height = h; f.origin.y = w.frame.height - h
@@ -150,7 +190,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         applyTheme()
         layoutAll()
     }
-    @objc func faviconChanged() { sidebar.reload() }
+    @objc func faviconChanged(_ n: Notification) { if let k = n.object as? String { sidebar.iconChanged(k) } }
     @objc func favoritesChanged() { updateToolbar() }
     @objc func downloadsChanged() {
         let show = !Downloads.shared.items.isEmpty
@@ -158,15 +198,115 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         toolbar.downloads.contentTintColor = Downloads.shared.active ? .controlAccentColor : .secondaryLabelColor
     }
 
+    private var theme = ""
     func applyTheme() {
-        switch Store.shared.settings.theme {
-        case "light": window?.appearance = NSAppearance(named: .aqua)
-        case "dark": window?.appearance = NSAppearance(named: .darkAqua)
-        default: window?.appearance = nil
-        }
+        guard theme != Store.shared.settings.theme else { return }
+        theme = Store.shared.settings.theme
+        window?.appearance = theme == "light" ? NSAppearance(named: .aqua) : theme == "dark" ? NSAppearance(named: .darkAqua) : nil
     }
 
     // MARK: tabs
+
+    /// Is this tab's page on screen in this window?
+    func isShown(_ t: Tab) -> Bool { t === current || currentSplit?.has(t) == true }
+
+    // MARK: split view
+
+    func split(of t: Tab?) -> Split? { t.flatMap { t in splits.first { $0.has(t) } } }
+    var currentSplit: Split? { split(of: current) }
+
+    /// Puts the current tab's page on its card, together with the page it is paired with.
+    private func showPages() {
+        let s = currentSplit
+        let want: [(Tab, NSView)] = s.map { s in [(s.left, contentHost), (s.right, rightHost)].compactMap { p in p.0.map { ($0, p.1) } } } ?? current.map { [($0, contentHost)] } ?? []
+        let views = want.map { $0.0.ensureWebView() }
+        for w in onScreen where !views.contains(w) { w.removeFromSuperview() }
+        onScreen = views
+        for (i, w) in views.enumerated() where w.superview !== want[i].1 { w.frame = want[i].1.bounds; want[i].1.addSubview(w) }
+        if rightHost.isHidden != (s == nil) || s != nil { layoutAll() }
+        markPane()
+    }
+
+    /// The current page of a split has an accent edge.
+    func markPane() {
+        let s = currentSplit
+        for h in [contentHost, rightHost] {
+            let on = s != nil && (h === rightHost) == (s?.right === current)
+            h.layer?.borderWidth = on ? 2 : 0.5
+            if on { root.effectiveAppearance.performAsCurrentDrawingAppearance { h.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.8).cgColor } }
+            else { h.layer?.borderColor = root.cardEdge }
+        }
+    }
+
+    /// The other page of the split was clicked: everything around the pages follows it, the pages themselves stay put.
+    private func focusPane(_ t: Tab) {
+        guard let i = tabs.firstIndex(where: { $0 === t }) else { return }
+        current?.lastViewed = Date(); t.lastViewed = Date()
+        selectedIndex = i
+        layoutAll(); markPane()
+        sidebar.reload(); updateToolbar(); agent?.tabChanged()
+        app.sessionChanged()
+    }
+
+    private func pair(_ a: Tab, _ b: Tab) {
+        guard !isPopup, a !== b else { return }
+        splits.removeAll { $0.has(a) || $0.has(b) }
+        splits.append(Split(a, b))
+    }
+    private func unpair(_ t: Tab) { splits.removeAll { $0.has(t) } }
+
+    @objc func toggleSplit() {
+        guard let cur = current, !isPopup else { return }
+        if currentSplit != nil { unpair(cur); select(selectedIndex); return }
+        let t = addTab(url: URL(string: "tern://newtab"), background: true, at: selectedIndex + 1)
+        pair(cur, t)
+        reveal(t)
+    }
+    @objc func swapSplit() {
+        guard let s = currentSplit else { return }
+        (s.left, s.right) = (s.right, s.left); s.ratio = 1 - s.ratio
+        showPages()
+        app.sessionChanged()
+    }
+    @objc func menuSplitWith(_ i: NSMenuItem) { if let t = tab(i) { splitWith(t) } }
+    func splitWith(_ t: Tab) { if let cur = current { pair(cur, t); select(selectedIndex) } }
+    @objc func menuUnsplit(_ i: NSMenuItem) { if let t = tab(i) { unpair(t); select(selectedIndex) } }
+    func setSplitRatio(_ x: CGFloat) {
+        guard let s = currentSplit else { return }
+        s.ratio = SplitLayout.ratio(x: x - contentHost.frame.minX, total: rightHost.frame.maxX - contentHost.frame.minX)
+        layoutAll()
+    }
+
+    // MARK: sound, reader, switcher, site panel
+
+    func setMuted(_ t: Tab, _ on: Bool) { t.muted = on; tabChanged(t) }
+    @objc func menuMute(_ i: NSMenuItem) { if let t = tab(i) { setMuted(t, !t.muted) } }
+    @objc func toggleMuteCurrent() { if let t = current { setMuted(t, !t.muted) } }
+    @objc func togglePiP() {
+        // From another tab, bring back the video that floats now.
+        let t = tabs.first { $0.inPiP } ?? current
+        t?.togglePiP { [weak self] ok in if !ok { self?.info("No video to float on this page. Start playing it first.", icon: "pip", autoHide: 5) } }
+    }
+    @objc func toggleReader() {
+        guard let t = current, t.webView != nil, t.url?.scheme != "tern" else { return }
+        t.toggleReader { [weak self] e in if let e = e { self?.info(e.localizedDescription, icon: "doc.plaintext", autoHide: 5) } }
+    }
+    @objc func showSwitcher() { Switcher.shared.toggle(self) }
+    @objc func showSitePanel(_ b: NSButton) { if let t = current { SitePanel.toggle(t, from: b) } }
+
+    /// Last session's tabs, all at once and before the window shows (one by one took 100 ms for 40 tabs).
+    func restore(_ s: SavedWindow) {
+        let all = s.tabs.map { Tab(owner: self, url: URL(string: $0.url), title: $0.title, pinned: $0.pinned, lastViewed: $0.lastViewed, isPrivate: isPrivate) }
+        guard !all.isEmpty else { return }
+        let sel = all[min(max(0, s.selected), all.count - 1)]
+        tabs = all.filter { $0.pinned } + all.filter { !$0.pinned }
+        selectedIndex = tabs.firstIndex { $0 === sel } ?? 0
+        for p in s.splits ?? [] where all.indices.contains(p.left) && all.indices.contains(p.right) && p.left != p.right { splits.append(Split(all[p.left], all[p.right], p.ratio)) }
+        sidebar.reload()
+        updateToolbar()
+        // Show the window first: starting WebKit takes 80 ms, and nothing would be on screen until then.
+        DispatchQueue.main.async { [weak self] in DispatchQueue.main.async { if let s = self, s.current === sel, sel.isAsleep { s.select(s.selectedIndex) } } }
+    }
 
     var pinnedCount: Int { tabs.filter { $0.pinned }.count }
 
@@ -198,15 +338,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func select(_ i: Int) {
         guard i >= 0, i < tabs.count else { return }
         let old = current
-        if old !== tabs[i] { old?.lastViewed = Date() }
-        old?.webView?.removeFromSuperview()
+        if old !== tabs[i] { old?.lastViewed = Date(); [split(of: old)?.left, split(of: old)?.right].forEach { $0?.lastViewed = Date() } }
         selectedIndex = i
         let t = tabs[i]
         t.lastViewed = Date()
         let wv = t.ensureWebView()
-        wv.frame = contentHost.bounds
-        contentHost.addSubview(wv)
-        if let f = findBar { root.addSubview(f, positioned: .above, relativeTo: nil) }
+        showPages()
+        if let f = findBar { root.stage.addSubview(f, positioned: .above, relativeTo: nil) }
         sidebar.reload()
         sidebar.scrollToSelected()
         updateToolbar()
@@ -222,26 +360,36 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard let i = tabs.firstIndex(where: { $0 === t }) else { return }
         if t.recording { stopRecording() }
         app.rememberClosed(t, from: self)
-        let wasSelected = i == selectedIndex
+        let wasSelected = i == selectedIndex, wasShown = isShown(t)
+        let beside = split(of: t).map { $0.left === t ? $0.right : $0.left } ?? nil
+        unpair(t)
         t.sleep()
         tabs.remove(at: i)
         if tabs.isEmpty { selectedIndex = -1; window?.close(); return }
         if wasSelected {
             selectedIndex = -1
             let opener = t.openerID.flatMap { id in tabs.firstIndex { $0.id == id } }
-            select(i < tabs.count ? i : (opener ?? tabs.count - 1))
-        } else if i < selectedIndex { selectedIndex -= 1; sidebar.reload() }
-        else { sidebar.reload() }
+            select(beside.flatMap { b in tabs.firstIndex { $0 === b } } ?? (i < tabs.count ? i : (opener ?? tabs.count - 1)))
+        } else {
+            if i < selectedIndex { selectedIndex -= 1 }
+            if wasShown { select(selectedIndex) } else { sidebar.reload() }
+        }
         app.sessionChanged()
     }
 
     /// Takes a tab out of this window without closing its page (used to move it to another window).
     func detach(_ t: Tab) -> Tab? {
         guard let i = tabs.firstIndex(where: { $0 === t }) else { return nil }
+        let wasShown = isShown(t)
+        unpair(t)
         t.webView?.removeFromSuperview()
+        onScreen.removeAll { $0 === t.webView }
         tabs.remove(at: i)
         if tabs.isEmpty { selectedIndex = -1; window?.close(); return t }
-        if i == selectedIndex { selectedIndex = -1; select(min(i, tabs.count - 1)) } else if i < selectedIndex { selectedIndex -= 1 }
+        if i == selectedIndex { selectedIndex = -1; select(min(i, tabs.count - 1)) } else {
+            if i < selectedIndex { selectedIndex -= 1 }
+            if wasShown { select(selectedIndex) }
+        }
         sidebar.reload()
         return t
     }
@@ -291,11 +439,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let hasLogins = !(t.map { Vault.shared.data.logins(for: $0.host) }?.isEmpty ?? true)
         let showKey = !isPrivate && (t?.hasLoginForm == true || t?.hasOTPField == true || hasLogins)
         if toolbar.address.key.isHidden == showKey { toolbar.address.key.isHidden = !showKey; toolbar.address.needsLayout = true }
+        toolbar.address.reader.isHidden = !(t?.article == true || t?.reading == true)
+        toolbar.address.reader.active = t?.reading == true
+        toolbar.address.reader.contentTintColor = t?.reading == true ? .controlAccentColor : .secondaryLabelColor
         let z = t?.webView?.pageZoom ?? 1
         toolbar.address.zoom.isHidden = abs(z - 1) < 0.01
         toolbar.address.zoom.title = "\(Int((z * 100).rounded()))%"
         toolbar.address.needsLayout = true
-        window?.title = t?.displayTitle ?? "Tern"
+        let name = t?.displayTitle ?? "Tern"
+        if window?.title != name { window?.title = name }
     }
 
     func navigate(to u: URL) {
@@ -383,6 +535,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         add("New Tab", #selector(newTab), "⌘T", "plus.square.on.square")
         add("New Window", #selector(AppDelegate.newWindow as (AppDelegate) -> () -> Void), "⌘N", "macwindow", target: app)
         add("New Private Window", #selector(AppDelegate.newPrivateWindow), "⇧⌘N", "eyeglasses", target: app)
+        add("Quick Switcher…", #selector(showSwitcher), "⇧⌘K", "magnifyingglass")
+        m.addItem(.separator())
+        add(currentSplit == nil ? "Split View" : "Leave Split View", #selector(toggleSplit), "⌃⌘S", "rectangle.split.2x1")
+        add("Reader View", #selector(toggleReader), "⌥⌘R", "doc.plaintext")
+        add("Picture in Picture", #selector(togglePiP), "⌃⌘P", "pip.enter")
+        if let t = current, t.playing || t.muted { add(t.muted ? "Unmute Tab" : "Mute Tab", #selector(toggleMuteCurrent), "⌃⌘M", t.muted ? "speaker.wave.2" : "speaker.slash") }
         m.addItem(.separator())
         let z = current?.webView?.pageZoom ?? 1
         add("Zoom In", #selector(zoomIn), "⌘+", "plus.magnifyingglass")
@@ -399,6 +557,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         add("Authenticator Codes", #selector(showCodes(_:)), "⌥⌘O", "lock.shield")
         add(Store.shared.settings.showFavoritesBar ? "Hide Favorites Bar" : "Show Favorites Bar", #selector(toggleFavoritesBar), "⇧⌘B", "star")
         add(sidebar.collapsed ? "Expand Tabs" : "Collapse Tabs", #selector(toggleCollapse), "⌥⌘S", "sidebar.left")
+        add("Task Manager", #selector(AppDelegate.showTasks), "⌥⌘T", "speedometer", target: app)
         add("Web Inspector", #selector(inspect), "⌥⌘I", "hammer")
         m.addItem(.separator())
         add("Settings…", #selector(AppDelegate.showSettings), "⌘,", "gearshape", target: app)
@@ -470,7 +629,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         if infobars.count >= 3 { infobars.first?.dismiss() }
         infobars.append(ib)
-        root.addSubview(ib)
+        root.stage.addSubview(ib)
         layoutAll()
     }
 
@@ -488,8 +647,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     // MARK: find
 
     @objc func showFind() {
-        if findBar == nil { let f = FindBar(browser: self); findBar = f; root.addSubview(f); layoutAll() }
-        root.addSubview(findBar!, positioned: .above, relativeTo: nil)
+        if findBar == nil { let f = FindBar(browser: self); findBar = f; root.stage.addSubview(f); layoutAll() }
+        root.stage.addSubview(findBar!, positioned: .above, relativeTo: nil)
         window?.makeFirstResponder(findBar?.field)
         if let s = findBar?.field.stringValue, !s.isEmpty { findBar?.field.currentEditor()?.selectAll(nil) }
     }
@@ -555,7 +714,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     // MARK: agent
 
     @objc func toggleAgent() {
-        if agent == nil { let a = AgentPanel(browser: self); agent = a; root.addSubview(a); root.cards.append(a); a.isHidden = true }
+        if agent == nil { let a = AgentPanel(browser: self); agent = a; root.stage.addSubview(a); root.cards.append(a); a.isHidden = true }
         agent!.isHidden.toggle()
         toolbar.agent.contentTintColor = agent!.isHidden ? .secondaryLabelColor : .controlAccentColor
         (toolbar.agent as? HoverButton)?.active = !agent!.isHidden
@@ -591,7 +750,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     // MARK: session
 
     func saved() -> SavedWindow {
-        SavedWindow(tabs: tabs.filter { $0.url?.scheme != "about" }.map { $0.saved() }, selected: max(0, selectedIndex), frame: window.map { NSStringFromRect($0.frame) })
+        let list = tabs.filter { $0.url?.scheme != "about" }
+        let pairs = splits.compactMap { s -> SavedSplit? in
+            guard let l = list.firstIndex(where: { $0 === s.left }), let r = list.firstIndex(where: { $0 === s.right }) else { return nil }
+            return SavedSplit(left: l, right: r, ratio: s.ratio)
+        }
+        return SavedWindow(tabs: list.map { $0.saved() }, selected: max(0, selectedIndex), frame: window.map { NSStringFromRect($0.frame) }, splits: pairs.isEmpty ? nil : pairs)
     }
 }
 
@@ -599,6 +763,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 final class RootView: NSView {
     weak var browser: BrowserWindowController?
     let chrome = NSVisualEffectView()
+    /// The page, toolbar, favorites bar, info bars and agent panel: everything a hover-expanded tab strip can lie over.
+    let stage = NSView()
+    /// How much of the stage's left side the open tab strip covers. That part is cut off, not just hidden behind the strip:
+    /// AppKit gives hover, tooltips and cursors to covered views too, so a bookmark's label used to pop up over the tabs.
+    /// Coordinates inside the stage stay those of the window whatever is cut off.
+    var covered: CGFloat = 0 { didSet { if covered != oldValue { placeStage() } } }
     var cards: [NSView] = [] { didSet { styleCards() } }
     var privateTint = false { didSet { needsDisplay = true } }
     var solidBackground = false { didSet { chrome.isHidden = solidBackground; needsDisplay = true } }
@@ -611,18 +781,27 @@ final class RootView: NSView {
         chrome.state = .followsWindowActiveState
         chrome.autoresizingMask = [.width, .height]
         addSubview(chrome)
+        stage.wantsLayer = true
+        stage.clipsToBounds = true
+        addSubview(stage)
+    }
+
+    private func placeStage() {
+        stage.frame = NSRect(x: covered, y: 0, width: max(0, bounds.width - covered), height: bounds.height)
+        stage.setBoundsOrigin(NSPoint(x: covered, y: 0))
     }
     required init?(coder: NSCoder) { fatalError() }
 
     var isDark: Bool { effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
 
-    override func layout() { chrome.frame = bounds; super.layout(); browser?.layoutAll() }
+    override func layout() { chrome.frame = bounds; super.layout(); browser?.layoutAll(); placeStage() }
     override func draw(_ r: NSRect) {
         if solidBackground {
             (isDark ? NSColor(white: 0.155, alpha: 1) : NSColor(white: 0.925, alpha: 1)).setFill(); bounds.fill()
         }
         if privateTint { NSColor.systemPurple.withAlphaComponent(isDark ? 0.16 : 0.10).setFill(); bounds.fill() }
     }
+    var cardEdge: CGColor { (isDark ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.12)).cgColor }
     func styleCards() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             for c in cards {
@@ -630,10 +809,11 @@ final class RootView: NSView {
                 c.layer?.cornerRadius = BrowserWindowController.cardRadius
                 c.layer?.masksToBounds = true
                 c.layer?.borderWidth = 0.5
-                c.layer?.borderColor = (isDark ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.12)).cgColor
+                c.layer?.borderColor = cardEdge
                 c.layer?.backgroundColor = (isDark ? NSColor(white: 0.12, alpha: 1) : NSColor.white).cgColor
             }
         }
+        if browser?.currentSplit != nil { browser?.markPane() }
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); styleCards(); needsDisplay = true }
 }
@@ -642,11 +822,54 @@ final class RootView: NSView {
 final class SidebarDivider: NSView {
     weak var browser: BrowserWindowController?
     override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
-    override func mouseDragged(with e: NSEvent) {
-        guard let b = browser else { return }
-        let x = convert(e.locationInWindow, from: nil).x + frame.minX
-        Store.shared.settings.sidebarWidth = Double(min(420, max(170, x)))
-        b.layoutAll()
+    /// Follows the pointer; the width is saved once, on release (saving wrote the settings file on every mouse move).
+    override func mouseDown(with e: NSEvent) {
+        guard let b = browser, let w = window else { return }
+        while let ev = w.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
+            b.liveSidebarWidth = min(420, max(170, ev.locationInWindow.x))
+            b.layoutAll()
+            if ev.type == .leftMouseUp { break }
+        }
+        if let x = b.liveSidebarWidth { b.liveSidebarWidth = nil; Store.shared.settings.sidebarWidth = Double(x) }
+    }
+}
+
+/// Two tabs of a window shown side by side.
+final class Split {
+    weak var left: Tab?, right: Tab?
+    var ratio: Double
+    init(_ l: Tab, _ r: Tab, _ ratio: Double = 0.5) { left = l; right = r; self.ratio = ratio }
+    func has(_ t: Tab) -> Bool { left === t || right === t }
+}
+
+/// Drag to share the width between two pages, double-click for equal halves.
+final class SplitDivider: NSView {
+    weak var browser: BrowserWindowController?
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .resizeLeftRight) }
+    override func draw(_ r: NSRect) {
+        NSColor.tertiaryLabelColor.setFill()
+        NSBezierPath(roundedRect: NSRect(x: bounds.midX - 1.5, y: bounds.midY - 18, width: 3, height: 36), xRadius: 1.5, yRadius: 1.5).fill()
+    }
+    override func mouseDown(with e: NSEvent) {
+        guard let b = browser, let w = window else { return }
+        if e.clickCount == 2 { b.currentSplit?.ratio = 0.5; b.layoutAll(); b.app.sessionChanged(); return }
+        while let ev = w.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
+            if ev.type == .leftMouseUp { break }
+            b.setSplitRatio(ev.locationInWindow.x)
+        }
+        b.app.sessionChanged()
+    }
+}
+
+extension BrowserWindowController: NSMenuItemValidation {
+    func validateMenuItem(_ i: NSMenuItem) -> Bool {
+        switch i.action {
+        case #selector(toggleSplit): i.state = currentSplit != nil && i.menu?.title == "View" ? .on : .off; return !isPopup && current != nil
+        case #selector(swapSplit): return currentSplit != nil
+        case #selector(toggleMuteCurrent): i.title = current?.muted == true ? "Unmute Tab" : "Mute Tab"; return current != nil
+        case #selector(toggleReader): return current?.url?.scheme?.hasPrefix("http") == true
+        default: return true
+        }
     }
 }
 

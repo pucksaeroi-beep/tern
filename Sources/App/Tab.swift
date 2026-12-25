@@ -14,6 +14,13 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var webView: WKWebView?
     private var popupConfig: WKWebViewConfiguration?
     var playing = false
+    /// Silent until the user says otherwise, also after the tab slept or went to another page.
+    var muted = false { didSet { applyMute() } }
+    /// Ads and trackers dropped on the page shown now.
+    var blocked = 0
+    /// The page reads like an article, so the address bar offers the reader view.
+    var article = false
+    var reading = false
     var recording = false
     var openerID: String?
     var hasLoginForm = false
@@ -36,7 +43,15 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// The page behind the certificate error shown now, if any.
     private var certErrorPage: (url: URL, host: String, fingerprint: String)?
 
+    /// The last time an AI tool worked in this tab; counts like looking at it, so a tab in use behind the scenes isn't put to sleep.
+    var lastDriven: Date?
+    var lastUsed: Date { max(lastViewed, lastDriven ?? .distantPast) }
+    /// Must not be put to sleep or closed on its own.
+    var busy: Bool { playing || recording || inPiP || dialog != nil || Scripts.shared.keepsAwake(self) }
     var isAsleep: Bool { webView == nil }
+    /// A video of this page floats in its own window.
+    var inPiP = false
+    private func applyMute() { if let w = webView { Private.set(w, "_setPageMuted:", muted ? UInt(1) : 0) } }
     var isLoading: Bool { webView?.isLoading ?? false }
     var progress: Double { webView?.estimatedProgress ?? 0 }
     var favicon: NSImage? { Favicons.shared.icon(for: url) }
@@ -61,8 +76,9 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
     @discardableResult
     func ensureWebView() -> WKWebView {
         if let w = webView { return w }
-        let cfg = popupConfig ?? Web.shared.configuration(isPrivate: isPrivate)
-        let w = WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: cfg)
+        // A new tab page that is already loaded and waiting, if there is one.
+        let ready = popupConfig == nil && !isPrivate && url?.absoluteString == "tern://newtab" ? Web.shared.takeNewTab() : nil
+        let w = ready ?? WKWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: popupConfig ?? Web.shared.configuration(isPrivate: isPrivate))
         w.navigationDelegate = self
         w.uiDelegate = self
         w.allowsBackForwardNavigationGestures = true
@@ -75,6 +91,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
         if w.responds(to: NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")) { w.setValue(false, forKey: "windowOcclusionDetectionEnabled") }
         Web.shared.register(w, self)
         webView = w
+        if muted { applyMute() }
         observers = [
             w.observe(\.title) { [weak self] wv, _ in
                 guard let self = self, let t = wv.title, !t.isEmpty else { return }
@@ -95,7 +112,12 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
             w.observe(\.canGoBack) { [weak self] _, _ in guard let self = self else { return }; self.owner?.tabChanged(self) },
             w.observe(\.canGoForward) { [weak self] _, _ in guard let self = self else { return }; self.owner?.tabChanged(self) },
         ]
-        if popupConfig == nil, let u = url { w.load(URLRequest(url: u)) }
+        if ready != nil {
+            // Loaded before this tab existed: bring its lists up to date.
+            w.evaluateJavaScript("window.refresh && refresh()", completionHandler: nil)
+            if Bench.onFinish != nil { DispatchQueue.main.async { Bench.onFinish?(self) } }
+        }
+        else if popupConfig == nil, let u = url { w.load(URLRequest(url: u)) }
         popupConfig = nil
         return w
     }
@@ -109,7 +131,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
         w.navigationDelegate = nil; w.uiDelegate = nil
         w.removeFromSuperview()
         webView = nil
-        hasLoginForm = false; hasOTPField = false; playing = false
+        hasLoginForm = false; hasOTPField = false; playing = false; article = false; reading = false; inPiP = false; blocked = 0
         flushWaiters(false)
     }
 
@@ -154,6 +176,28 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: finish)
     }
 
+    // MARK: reader, picture in picture
+
+    /// Shows the article alone, or the page again.
+    func toggleReader(done: @escaping (Error?) -> Void) {
+        let d = UserDefaults.standard
+        js("reader", ["size": d.object(forKey: "reader.size") as? Double ?? 19, "theme": d.string(forKey: "reader.theme") ?? "auto"], vendor: true) { r in
+            if case .failure(let e) = r { done(e) } else { done(nil) }
+        }
+    }
+
+    /// Puts the page's video in its own floating window, or back. Tries the page first, then the frames in it (embedded players).
+    func togglePiP(done: @escaping (Bool) -> Void) {
+        guard let w = webView else { return done(false) }
+        func next(_ list: [WKFrameInfo?]) {
+            guard let f = list.first else { return done(false) }
+            w.callAsyncJavaScript("return window.__tern ? window.__tern.pip() : false", arguments: [:], in: f, in: Web.shared.world) { r in
+                if case .success(let v) = r, v as? Bool == true { done(true) } else { next(Array(list.dropFirst())) }
+            }
+        }
+        next([nil] + frames.map { Optional($0) })
+    }
+
     // MARK: passwords & authenticator
 
     func handleMessage(_ m: [String: Any], frame: WKFrameInfo) {
@@ -194,6 +238,15 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
             frames.removeAll { $0 == frame || ($0.request.url?.absoluteString == u && $0.securityOrigin.host == frame.securityOrigin.host) }
             frames.append(frame)
             if frames.count > 12 { frames.removeFirst(frames.count - 12) }
+        case "article":
+            if frame.isMainFrame { article = true; owner?.tabChanged(self) }
+        case "reader":
+            guard frame.isMainFrame else { return }
+            reading = m["open"] as? Bool ?? false
+            if let s = m["size"] as? Double { UserDefaults.standard.set(min(30, max(14, s)), forKey: "reader.size") }
+            if let t = m["theme"] as? String, ["auto", "light", "sepia", "dark"].contains(t) { UserDefaults.standard.set(t, forKey: "reader.theme") }
+            owner?.tabChanged(self)
+        case "pip": inPiP = m["on"] as? Bool ?? false
         case "picked":
             if frame.isMainFrame { owner?.agent?.picked(m) }
         case "media":
@@ -201,8 +254,8 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
             owner?.tabChanged(self)
         case "icon":
             if frame.isMainFrame, let h = m["href"] as? String, let u = URL(string: h) {
-                if let d = (m["data"] as? String).flatMap(Favicons.decodeDataURL), Favicons.shared.store(d, for: url) { return }
-                Favicons.shared.fetch(u, for: url)
+                if let d = (m["data"] as? String).flatMap(Favicons.decodeDataURL) { Favicons.shared.store(d, for: url, orFetch: u) }
+                else { Favicons.shared.fetch(u, for: url) }
             }
         default: break
         }
@@ -237,6 +290,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
             return decisionHandler(.cancel, preferences)
         }
+        if a.targetFrame?.isMainFrame ?? false { ContentBlocker.prepare(preferences, for: u.host) }
         if let s = u.scheme?.lowercased(), !Tab.webSchemes.contains(s) {
             NSWorkspace.shared.open(u)
             return decisionHandler(.cancel, preferences)
@@ -263,7 +317,16 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
         owner?.tabChanged(self)
     }
 
+    /// WebKit tells which requests the ad rules dropped (private delegate method; without it the count just stays at 0).
+    @objc(_webView:contentRuleListWithIdentifier:performedAction:forURL:)
+    func ruleActed(_ w: WKWebView, list: String, action: NSObject, url: URL) {
+        guard Private.bool(action, "blockedLoad") else { return }
+        blocked += 1
+        SitePanel.refresh(self)
+    }
+
     func webView(_ w: WKWebView, didCommit n: WKNavigation!) {
+        blocked = 0; article = false; reading = false; inPiP = false; playing = false
         let z = w.url?.host.map { UserDefaults.standard.double(forKey: "zoom." + $0) } ?? 0
         w.pageZoom = z > 0 ? CGFloat(z) : 1
         owner?.tabChanged(self)
@@ -274,6 +337,7 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
         flushWaiters(true)
         owner?.tabChanged(self)
         Scripts.shared.pageLoaded(self)
+        Bench.onFinish?(self)
     }
 
     func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { flushWaiters(false) }

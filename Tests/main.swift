@@ -84,6 +84,63 @@ test("chrome layout: thin margins, hover-expanded tabs float over the page") {
     check(old.sidebarCollapsed && old.sidebarHoverExpand, "older settings files get hover-expand on")
 }
 
+test("tab list: finds the one row that was added or removed") {
+    eq(TabRows.inserted([1, 2, 3], [1, 2, 9, 3]) ?? -1, 2)
+    eq(TabRows.inserted([1, 2], [1, 2, 3]) ?? -1, 2)
+    eq(TabRows.inserted([1, 2], [0, 1, 2]) ?? -1, 0)
+    eq(TabRows.inserted([Int](), [7]) ?? -1, 0)
+    check(TabRows.inserted([1, 2, 3], [1, 2, 3]) == nil, "nothing added")
+    check(TabRows.inserted([1, 2, 3], [2, 1, 3, 4]) == nil, "added and reordered: rebuild")
+    check(TabRows.inserted([1, 2], [1, 2, 3, 4]) == nil, "two added: rebuild")
+    eq(ChromeLayout.rowInset * 2 + 32, ChromeLayout.railWidth)
+}
+
+test("blocker: rules are valid, third-party only, and keep sign-ins and ad consoles working") {
+    let rules = try! JSONSerialization.jsonObject(with: Data(BlockRules.json.utf8)) as! [[String: Any]]
+    eq(rules.count, BlockRules.hosts.count + 4)
+    eq(Set(BlockRules.hosts).count, BlockRules.hosts.count)
+    func blocks(_ url: String) -> Bool {
+        rules.contains { r in
+            guard (r["action"] as! [String: Any])["type"] as? String == "block" else { return false }
+            let f = (r["trigger"] as! [String: Any])["url-filter"] as! String
+            return url.range(of: f, options: .regularExpression) != nil
+        }
+    }
+    for u in ["https://www.google-analytics.com/analytics.js", "https://securepubads.g.doubleclick.net/tag/js/gpt.js", "https://connect.facebook.net/en_US/fbevents.js",
+              "https://www.facebook.com/tr?id=1", "http://criteo.com:8080/x"] { check(blocks(u), "blocks \(u)") }
+    for u in ["https://connect.facebook.net/en_US/sdk.js", "https://www.facebook.com/plugins/like.php", "https://www.facebook.com/trending", "https://accounts.google.com/gsi/client",
+              "https://www.google.com/recaptcha/api.js", "https://maps.googleapis.com/maps/api/js", "https://imasdk.googleapis.com/js/sdkloader/ima3.js",
+              "https://js.stripe.com/v3/", "https://notcriteo.com/", "https://example.com/?u=https://criteo.com/"] { check(!blocks(u), "leaves \(u)") }
+    for r in rules { if (r["action"] as! [String: Any])["type"] as? String == "block" { eq((r["trigger"] as! [String: Any])["load-type"] as! [String], ["third-party"]) } }
+    check(BlockRules.untouched.contains("admob.google.com") && BlockRules.untouched.contains("youtube.com"), "ad consoles and YouTube are left alone")
+    check(Settings().blockAds, "on by default")
+    let old = try! JSONDecoder().decode(Settings.self, from: Data(#"{"theme":"dark"}"#.utf8))
+    check(old.blockAds && old.blockOff.isEmpty, "older settings files get the blocker")
+}
+
+test("quick switcher: matching") {
+    check(Fuzzy.score("git", "GitHub") != nil && Fuzzy.score("ghb", "GitHub") != nil, "prefix and letters in order")
+    check(Fuzzy.score("git", "GitHub")! > Fuzzy.score("git", "Legit news")!, "a word's start beats its middle")
+    check(Fuzzy.score("hub", "Legit hub")! > Fuzzy.score("lgh", "Legit hub")!, "whole pieces beat scattered letters")
+    check(Fuzzy.score("xyz", "GitHub") == nil, "no match")
+    check(Fuzzy.score("new win", "New Private Window") != nil && Fuzzy.score("new tab", "New Private Window") == nil, "every word has to match")
+    check(Fuzzy.score("ข่าว", "อ่านข่าววันนี้") != nil, "Thai")
+    check(Fuzzy.score("git readme", title: "README", detail: "https://github.com/x") != nil, "words spread over title and address")
+    check(Fuzzy.score("swift", title: "Swift.org", detail: "x")! > Fuzzy.score("swift", title: "Docs", detail: "https://swift.org")!, "title first")
+    eq(Fuzzy.score("", "x") ?? -1, 0)
+}
+
+test("split view: widths and saved pairs") {
+    let w = SplitLayout.widths(total: 1008, ratio: 0.5); eq(w.left, 500); eq(w.right, 500)
+    eq(SplitLayout.widths(total: 1008, ratio: 0.01).left, 200)
+    eq(SplitLayout.widths(total: 1008, ratio: 0.99).right, 200)
+    let n = SplitLayout.widths(total: 208, ratio: 0.9); eq(n.left, 100); eq(n.right, 100)
+    check(abs(SplitLayout.ratio(x: 504, total: 1008) - 0.5) < 0.001, "the middle is one half")
+    let old = try! JSONDecoder().decode(SavedWindow.self, from: Data(#"{"tabs":[],"selected":0}"#.utf8))
+    check(old.splits == nil, "older sessions have no pairs")
+    eq(MemoryText.of(150 * 1_048_576), "150 MB"); eq(MemoryText.of(2048 * 1_048_576), "2.0 GB")
+}
+
 test("quick authenticator: code grouping and order") {
     eq(OTPQuick.pretty("257819"), "257 819")
     eq(OTPQuick.pretty("12345678"), "1234 5678")

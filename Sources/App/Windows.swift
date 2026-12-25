@@ -103,7 +103,12 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
     }
     private var s: Settings { get { Store.shared.settings } set { Store.shared.settings = newValue } }
 
+    private let clearBlock = NSButton(title: "", target: nil, action: nil)
+    @objc func setBlockAds(_ b: NSButton) { s.blockAds = b.state == .on }
+    @objc func clearBlockOff() { s.blockOff = [] }
+
     private func general() -> NSView {
+        clearBlock.target = self; clearBlock.action = #selector(clearBlockOff); clearBlock.bezelStyle = .rounded; clearBlock.controlSize = .small
         let engines = SearchEngine.all.map { ($0.name, $0.id) }
         dlFolder.lineBreakMode = .byTruncatingMiddle
         dlFolder.widthAnchor.constraint(lessThanOrEqualToConstant: 260).isActive = true
@@ -112,6 +117,8 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         return grid([
             row("Search engine:", [popup(engines, s.searchEngine, self, #selector(setEngine(_:)))]),
             row("", [check("Show search suggestions while typing", s.searchSuggestions, self, #selector(setSuggest(_:)))]),
+            row("Privacy:", [check("Block ads and trackers", s.blockAds, self, #selector(setBlockAds(_:))), clearBlock]),
+            row("", [note("Pages load faster and see less of you. If a site misbehaves, click the lock in the address bar and switch it off there.")]),
             row("On launch:", [check("Reopen the tabs from last time", s.restoreSession, self, #selector(setRestore(_:)))]),
             row("Appearance:", [popup([("Follow macOS", "system"), ("Light", "light"), ("Dark", "dark")], s.theme, self, #selector(setTheme(_:)))]),
             row("Downloads:", [dlFolder, choose]),
@@ -260,6 +267,8 @@ final class SettingsWindow: NSWindowController, NSTableViewDataSource, NSTableVi
         claudeStatus.textColor = Shell.claudeBinary() == nil ? .systemOrange : .secondaryLabelColor
         recFolder.stringValue = s.recordingsDir
         dlFolder.stringValue = s.downloadsDir
+        clearBlock.title = "Forget \(s.blockOff.count) exception\(s.blockOff.count == 1 ? "" : "s")"
+        clearBlock.isHidden = s.blockOff.isEmpty
         neverLabel.stringValue = Vault.shared.data.never.isEmpty ? "(none)" : Vault.shared.data.never.prefix(4).joined(separator: ", ") + (Vault.shared.data.never.count > 4 ? " +\(Vault.shared.data.never.count - 4)" : "")
         activity.reloadData()
     }

@@ -86,12 +86,21 @@ public enum TernTools {
                  properties: ["tab": tab, "x": px, "y": px, "dy": int("Pixels down (negative = up), default 400"), "dx": int("Pixels right (negative = left)")], required: []),
         ToolSpec(name: "keyboard_type", level: .input, description: "Mouse & keyboard mode: type text with real key presses into whatever has focus (after a mouse_click on a field, a game, an editor). \n presses Enter.",
                  properties: ["tab": tab, "text": str("Text to type")], required: ["text"]),
-        ToolSpec(name: "wait_for", level: .control, description: "Wait until text appears on the page (max 15 s), or just wait some milliseconds.",
-                 properties: ["tab": tab, "text": str("Text to wait for"), "ms": int("Milliseconds (default 1000, max 15000)")], required: []),
+        ToolSpec(name: "wait_for", level: .control, description: "Wait until everything given is true: text or a CSS selector is visible (or, with gone, no longer visible: spinners, \"Uploading…\"), the address contains url. Keeps waiting across page loads. With only ms, just waits. Better than repeated snapshots.",
+                 properties: ["tab": tab, "text": str("Visible text"), "selector": str("CSS selector of a visible element"), "gone": bool("Wait until text / selector is gone instead"), "url": str("Part of the address, e.g. /dashboard"),
+                              "ms": int("Longest wait in milliseconds (default 15000, max 45000); alone: how long to wait (default 1000)")], required: []),
+        ToolSpec(name: "fill_form", level: .control, description: "Fill many fields in one call: text fields, <select>, checkboxes, radios, switches. Much faster than one type / select_option per field. Checks that each value was taken, and presses submit only when every field worked. Rich-text boxes and code editors: use type.",
+                 properties: ["tab": tab, "fields": ["type": "array", "description": "The fields to fill, in order", "items": ["type": "object", "properties": ["ref": ref, "value": str("Text; option label or value; for checkbox / radio / switch: true or false")], "required": ["ref", "value"], "additionalProperties": false] as [String: Any]] as [String: Any],
+                              "submit": str("Ref of the button to click afterwards")], required: ["fields"]),
         ToolSpec(name: "export_markdown", level: .control, description: "Save the tab as a .md file in the Downloads folder; returns the file path.",
                  properties: ["tab": tab, "full": bool("Whole page instead of the main article")], required: []),
         ToolSpec(name: "element_info", level: .read, description: "Details of one element ref: a stable CSS selector, tag, attributes and text. Use the selector when writing a script.",
                  properties: ["tab": tab, "ref": ref], required: ["ref"]),
+        ToolSpec(name: "page_extract", level: .read, description: "Pull data out of a page as JSON with CSS selectors: lists, search results, prices. With rows, one object per matching element. Far cheaper than page_read for repeated items. Find selectors with element_info.",
+                 properties: ["tab": tab, "rows": str("CSS selector of the repeated element, e.g. .product"), "fields": ["type": "object", "additionalProperties": ["type": "string"], "description": "name → CSS selector (inside the row when rows is given). \"a@href\" reads an attribute, \"@href\" one of the row itself, \"\" the row's own text. A name ending in [] collects every match, e.g. {\"title\": \"h3\", \"link\": \"a@href\", \"tags[]\": \".tag\"}"] as [String: Any],
+                              "limit": int("Most rows (default 100, max 1000)")], required: ["fields"]),
+        ToolSpec(name: "page_requests", level: .read, description: "What the page loaded (scripts, API calls, images) as `type ms size url`, newest last — to find slow requests or the API behind a page. WebKit does not tell whether a request failed. Values in the address are hidden.",
+                 properties: ["tab": tab, "filter": str("Only addresses containing this"), "type": ["type": "string", "enum": ["api", "script", "css", "img", "other"]], "limit": int("Default 50")], required: []),
         ToolSpec(name: "script_list", level: .read, description: "The user's automation scripts (id, site, schedule, on/off, last result).", properties: [:], required: []),
         ToolSpec(name: "script_save", level: .control, description: "Save an automation script the user can switch on in Tern's Scripts list (it is saved OFF; the user turns it on). The code is an async function body run in the page's DOM (isolated world) with a helper `tern`: tern.$(css), tern.find(textOrCss), tern.click(textOrCss), tern.type(css, text), tern.waitFor(textOrCss, ms) → element|null, tern.sleep(ms), tern.fillLogin() (fills the password Tern saved for this site — never put passwords in code), tern.log(msg), tern.reload(). `return` a short status string. Give `id` to update an existing script.",
                  properties: ["id": str("Existing script id to replace (from script_list)"), "name": str("Short name, e.g. \"Stay signed in\""), "about": str("One sentence: what it does and why"),
@@ -104,6 +113,12 @@ public enum TernTools {
         ToolSpec(name: "run_js", level: .script, description: "Run JavaScript in the page (isolated world, DOM access) and return the JSON result. Only when the user turned it on.",
                  properties: ["tab": tab, "code": str("Function body; use `return`")], required: ["code"]),
     ]
+
+    /// One line per field for the "Allow?" question, so the user sees what fill_form is about to enter.
+    public static func fieldsSummary(_ args: [String: Any]) -> String {
+        guard let f = args["fields"] as? [[String: Any]] else { return "" }
+        return f.prefix(8).map { "\($0["ref"] ?? "?") = “\("\($0["value"] ?? "")".prefix(60))”" }.joined(separator: "\n") + (f.count > 8 ? "\n… and \(f.count - 8) more" : "")
+    }
 
     public static func spec(_ name: String) -> ToolSpec? { all.first { $0.name == name } }
 
@@ -161,6 +176,7 @@ public final class MCPDispatcher {
 
     static let instructions = """
     Tern is the user's web browser. Cheapest way to work: tabs_list → page_read (Markdown) to read, page_snapshot (e-refs) to act, then click / type with those refs. \
+    Several fields: one fill_form. Lists of things: page_extract. Something still loading: wait_for (text, selector, gone, url), not repeated snapshots. \
     Use screenshot only when layout matters. Tab ids look like t3; refs like e12 (refs change after navigation — take a new snapshot). \
     When mouse_click is listed, Mouse & keyboard mode is on: click / type / press_key send real mouse and key events, and for things \
     without a ref (images, canvas, games, iframes) take a screenshot and use mouse_click at its x,y. \

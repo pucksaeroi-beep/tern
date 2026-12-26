@@ -105,11 +105,13 @@
     <li>โฆษณาและ tracker จากบริษัทอื่นถูกบล็อกให้เอง ถ้าเว็บไหนทำงานผิดปกติ กด<b>รูปแม่กุญแจ</b>ใน address bar แล้วปิดสวิตช์เฉพาะเว็บนั้น หรือปิดทั้งหมดใน Settings → General</li>
     <li>ไม่ได้ตัดโฆษณาในวิดีโอ YouTube และไม่บล็อกในหน้าจัดการโฆษณา เช่น AdMob, AdSense, TikTok Ads</li>
     <li><kbd>⌥⌘R</kbd> <b>โหมดอ่าน</b>: เหลือแค่เนื้อหา ปรับขนาดตัวอักษรและสีพื้นได้ กด <kbd>Esc</kbd> เพื่อออก</li>
+    <li><kbd>⌥⌘L</kbd> <b>Downloads</b>: รายการเปิดขึ้นเองเมื่อเริ่มโหลด <b>คลิกที่ไฟล์เพื่อเปิดใน Finder</b> ยกเลิกหรือลองใหม่ได้จากปุ่มด้านขวา</li>
     <li><kbd>⌥⌘T</kbd> <b>Task Manager</b>: ดู RAM / CPU ของแต่ละแท็บ และกด Free Memory Now เพื่อพักแท็บที่ไม่ได้ใช้</li>
   </ul><ul data-l="en">
     <li>Ads and trackers from other companies are blocked. If a site misbehaves, click the <b>lock</b> in the address bar and switch it off there, or everywhere in Settings → General.</li>
     <li>Ads inside YouTube videos stay, and nothing is blocked where you manage ads (AdMob, AdSense, TikTok Ads…).</li>
     <li><kbd>⌥⌘R</kbd> <b>Reader view</b>: only the article, with your text size and colors. <kbd>Esc</kbd> closes it.</li>
+    <li><kbd>⌥⌘L</kbd> <b>Downloads</b>: the list opens when a download starts. <b>Click a file to show it in Finder</b>; cancel or try again with the button on the right.</li>
     <li><kbd>⌥⌘T</kbd> <b>Task Manager</b>: memory and CPU of each tab; Free Memory Now puts unused tabs to sleep.</li>
   </ul></div></section>
 
@@ -189,8 +191,8 @@
   <p data-l="en">Turn it on in Settings → AI &amp; MCP and paste the “Copy Claude Code command” into Terminal (other clients: Copy JSON config). It's off by default.</p>
 <pre>claude mcp add --transport http tern http://127.0.0.1:7434/mcp --header "Authorization: Bearer …"</pre>
   <table>
-    <tr><td>Read</td><td>tabs_list, page_read (Markdown), page_snapshot (e-refs), page_find, screenshot (JPEG ย่อ/scaled), history_search, favorites_list</td></tr>
-    <tr><td>Control</td><td>tab_open, tab_select, tab_close, navigate, click, type, select_option, press_key, scroll, wait_for, export_markdown</td></tr>
+    <tr><td>Read</td><td>tabs_list, page_read (Markdown), page_snapshot (e-refs), page_find, page_extract (JSON), page_requests, screenshot (JPEG ย่อ/scaled), history_search, favorites_list</td></tr>
+    <tr><td>Control</td><td>tab_open, tab_select, tab_close, navigate, click, type, fill_form, select_option, press_key, scroll, wait_for, export_markdown</td></tr>
     <tr><td>Script</td><td>run_js — <span data-l="th">ต้องเปิดเอง</span><span data-l="en">opt-in</span></td></tr>
   </table>
   <div class="tip" data-l="th">ประหยัด token: ใช้ page_read (Markdown ตัดรูป/อ้างอิงออก แบ่งหน้าด้วย offset) และ page_snapshot (ปุ่ม/ช่องกรอกบรรทัดละ 1 รายการ) แทน screenshot — ถูกกว่าหลายเท่า. หน้าต่าง Private ไม่ถูกเห็นโดย AI, รหัสผ่านไม่ถูกส่งให้ AI. ตั้ง “Ask me before every action” ได้ และดูประวัติการเรียกใน Recent AI activity</div>
@@ -222,6 +224,7 @@
     <tr><td><kbd>⌃⌘S</kbd> <kbd>⌥⌘R</kbd></td><td>Split view / Reader view</td></tr>
     <tr><td><kbd>⌃⌘M</kbd> <kbd>⌃⌘P</kbd></td><td>Mute tab / Picture in Picture</td></tr>
     <tr><td><kbd>⌥⌘T</kbd></td><td>Task Manager</td></tr>
+    <tr><td><kbd>⌥⌘L</kbd></td><td>Downloads</td></tr>
     <tr><td><kbd>⌘Y</kbd></td><td>History</td></tr>
   </table></div></section>
 

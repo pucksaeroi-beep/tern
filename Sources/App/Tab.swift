@@ -304,13 +304,22 @@ final class Tab: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ w: WKWebView, decidePolicyFor r: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        let disp = (r.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased() ?? ""
-        if !r.canShowMIMEType || (r.isForMainFrame && disp.hasPrefix("attachment")) { return decisionHandler(.download) }
+        // Frames too: many sites start a download by pointing a hidden frame at the file.
+        let disp = (r.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
+        if !r.canShowMIMEType || DownloadText.isAttachment(disp) { return decisionHandler(.download) }
         decisionHandler(.allow)
     }
 
-    func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome d: WKDownload) { Downloads.shared.track(d) }
-    func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse, didBecome d: WKDownload) { Downloads.shared.track(d) }
+    func webView(_ w: WKWebView, navigationAction: WKNavigationAction, didBecome d: WKDownload) { Downloads.shared.track(d, from: self) }
+    func webView(_ w: WKWebView, navigationResponse: WKNavigationResponse, didBecome d: WKDownload) { Downloads.shared.track(d, from: self) }
+
+    /// Download Linked File, Download Image… in the page's right-click menu (private delegate method; without it they do nothing).
+    @objc(_webView:contextMenuDidCreateDownload:)
+    func menuDownload(_ w: WKWebView, _ d: WKDownload) { Downloads.shared.track(d, from: self) }
+
+    /// The save button WebKit draws over a PDF (private delegate method; without it the button does nothing).
+    @objc(_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:)
+    func saveData(_ w: WKWebView, data: NSData, name: NSString, mime: NSString, url: NSURL) { Downloads.shared.save(data as Data, name: name as String, url: url as URL, from: self) }
 
     func webView(_ w: WKWebView, didStartProvisionalNavigation n: WKNavigation!) {
         hasLoginForm = false; hasOTPField = false; loginFrame = nil; otpFrame = nil; frames = []

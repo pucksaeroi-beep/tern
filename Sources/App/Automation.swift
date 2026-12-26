@@ -38,6 +38,7 @@ final class Automation: MCPHost {
         let t = tab(args)
         var what = ([args["url"], args["ref"], args["text"], args["key"], args["action"]].compactMap { $0 as? String }).map { "“\($0.prefix(80))”" }.joined(separator: " ")
         if let x = args["x"], let y = args["y"] { what += (what.isEmpty ? "" : " ") + "at \(x),\(y) of the last screenshot" }
+        if name == "fill_form" { what = TernTools.fieldsSummary(args) + ((args["submit"] as? String).map { "\nthen click \($0)" } ?? "") }
         let a = NSAlert()
         a.messageText = "\(client) wants to use \(name)"
         a.informativeText = "\(what)\(t.map { "\non \($0.displayTitle) — \($0.host)" } ?? "")"
@@ -463,7 +464,60 @@ final class Automation: MCPHost {
             }
 
         case "wait_for":
-            needTab { t in js(t, "waitFor", ["text": args["text"] as? String ?? "", "ms": n("ms") ?? 0]) { v in done(.text((v as? String) ?? "ok")) } }
+            needTab { t in
+                let text = args["text"] as? String ?? "", sel = args["selector"] as? String ?? "", part = args["url"] as? String ?? "", gone = b("gone")
+                let plain = text.isEmpty && sel.isEmpty && part.isEmpty
+                let limit = Double(self.clamp(n("ms") ?? (plain ? 1000 : 15000), 0, 45000)) / 1000
+                let started = Date()
+                if plain { DispatchQueue.main.asyncAfter(deadline: .now() + limit) { done(.text("waited \(Int(limit * 1000)) ms")) }; return }
+                let want = ([text.isEmpty ? nil : "“\(text)”", sel.isEmpty ? nil : sel].compactMap { $0 }.map { $0 + (gone ? " gone" : " visible") } + (part.isEmpty ? [] : ["address with \(part)"])).joined(separator: ", ")
+                // Polled from here, not inside the page: a page load would end a script that waits, and hidden pages slow their timers down.
+                func look(_ pause: Double) {
+                    guard !replied else { return }
+                    let next = {
+                        if Date().timeIntervalSince(started) >= limit { return done(.error("Not within \(limit) s: \(want). \(t.id) is at: \(self.line(t))")) }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + pause) { look(min(0.25, pause * 2)) }
+                    }
+                    let met = { var r = ToolResult.text("\(want) — after \(String(format: "%.1f", Date().timeIntervalSince(started))) s\n\(t.id): \(self.line(t))"); r.target = t.host; done(r) }
+                    guard part.isEmpty || (t.webView?.url ?? t.url)?.absoluteString.contains(part) == true else { return next() }
+                    if text.isEmpty && sel.isEmpty { return met() }
+                    t.js("check", ["text": text, "selector": sel, "gone": gone]) { r in
+                        guard case .success(let v) = r, let d = v as? [String: Any] else { return next() }   // between two pages
+                        if let e = d["error"] as? String { return done(.error(e)) }
+                        d["ok"] as? Bool == true ? met() : next()
+                    }
+                }
+                look(0.05)
+            }
+
+        case "fill_form":
+            needTab { t in
+                let fields = (args["fields"] as? [[String: Any]] ?? []).map { ["ref": "\($0["ref"] ?? "")", "value": "\($0["value"] ?? "")"] }
+                guard !fields.isEmpty, fields.count <= 100 else { return done(.error("fields is a list of {ref, value} (1 to 100)")) }
+                js(t, "fillForm", ["fields": fields]) { v in
+                    let d = v as? [String: Any] ?? [:], errors = d["errors"] as? [String] ?? [], filled = d["filled"] as? Int ?? 0
+                    let submit = args["submit"] as? String ?? ""
+                    if !errors.isEmpty { return done(.error("Filled \(filled) of \(fields.count)\(submit.isEmpty ? "" : "; not submitted"):\n" + errors.joined(separator: "\n"))) }
+                    let msg = "filled \(filled) field\(filled == 1 ? "" : "s")"
+                    guard !submit.isEmpty else { var r = ToolResult.text(msg); r.target = t.host; return done(r) }
+                    self.callTool("click", args: ["tab": t.id, "ref": submit]) { r in
+                        var out = r.isError ? ToolResult.error("\(msg), but the submit click failed: \(r.text)") : .text("\(msg), \(r.text)")
+                        out.target = t.host; done(out)
+                    }
+                }
+            }
+
+        case "page_extract":
+            needTab { t in
+                guard let f = args["fields"] as? [String: Any], !f.isEmpty else { return done(.error("fields is an object: name → CSS selector")) }
+                js(t, "extract", ["rows": args["rows"] as? String ?? "", "fields": f.mapValues { "\($0)" }, "limit": self.clamp(n("limit") ?? 100, 1, 1000)]) { v in
+                    var r = ToolResult.text((v as? String) ?? ""); r.target = t.host; done(r)
+                }
+            }
+
+        case "page_requests":
+            needTab { t in js(t, "requests", ["filter": args["filter"] as? String ?? "", "type": args["type"] as? String ?? "", "limit": self.clamp(n("limit") ?? 50, 1, 250)]) { v in
+                var r = ToolResult.text((v as? String) ?? ""); r.target = t.host; done(r) } }
 
         case "export_markdown":
             needTab { t in

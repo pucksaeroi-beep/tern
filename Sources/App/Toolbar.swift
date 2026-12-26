@@ -7,7 +7,7 @@ final class Toolbar: NSView {
     let address = AddressBox()
     let capture: HoverButton
     let recLabel = NSTextField(labelWithString: "")
-    let agent: NSButton, downloads: NSButton, moreBtn: NSButton, codes: NSButton
+    let agent: NSButton, downloads: DownloadsButton, moreBtn: NSButton, codes: NSButton
     let progress = NSView()
     var leftInset: CGFloat = 0 { didSet { needsLayout = true } }
     private var progressValue: Double = 0
@@ -19,7 +19,7 @@ final class Toolbar: NSView {
         reload = iconButton("arrow.clockwise", "Reload (⌘R)", browser, #selector(BrowserWindowController.reloadOrStop), size: 14)
         capture = iconButton("record.circle", "Capture & record", browser, #selector(BrowserWindowController.showCaptureMenu(_:)), size: 15) as! HoverButton
         agent = iconButton("sparkles", "Agent — chat with this page (⌘⇧A)", browser, #selector(BrowserWindowController.toggleAgent), size: 15)
-        downloads = iconButton("arrow.down.circle", "Downloads", browser, #selector(BrowserWindowController.showDownloads(_:)), size: 15)
+        downloads = styled(DownloadsButton(image: sym("arrow.down.circle", 15) ?? NSImage(), target: browser, action: #selector(BrowserWindowController.showDownloads(_:))), "Downloads (⌥⌘L)")
         codes = iconButton("lock.shield", "Authenticator codes — click one to copy (⌥⌘O)", browser, #selector(BrowserWindowController.showCodes(_:)), size: 15)
         moreBtn = iconButton("ellipsis", "More", browser, #selector(BrowserWindowController.showMoreMenu(_:)), size: 15)
         super.init(frame: .zero)

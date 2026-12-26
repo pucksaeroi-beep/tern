@@ -453,7 +453,9 @@ func sym(_ name: String, _ size: CGFloat = 14, _ weight: NSFont.Weight = .regula
 }
 
 func iconButton(_ symbol: String, _ tip: String, _ target: AnyObject?, _ action: Selector, size: CGFloat = 14) -> NSButton {
-    let b = HoverButton(image: sym(symbol, size) ?? NSImage(), target: target, action: action)
+    styled(HoverButton(image: sym(symbol, size) ?? NSImage(), target: target, action: action), tip)
+}
+func styled<B: HoverButton>(_ b: B, _ tip: String) -> B {
     b.isBordered = false
     b.bezelStyle = .regularSquare
     b.imagePosition = .imageOnly

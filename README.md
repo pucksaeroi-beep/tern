@@ -64,6 +64,7 @@ Edge has the best vertical tabs, but it's Chromium: a large app that uses more m
 ### Faster pages, less clutter
 - **Ad and tracker blocker**, on by default. A short built-in list of ad networks and trackers is compiled by WebKit itself, so nothing slows down. Only requests to *other* companies are blocked; sign-in with Google or Facebook and captchas keep working. Click the **lock** in the address bar to see how much was blocked and to switch it off for a site. YouTube and the consoles where you manage ads are left alone, so ads inside YouTube videos are not removed.
 - **Reader view** (**⌥⌘R**, or the page button in an article's address bar): just the text and pictures, with your text size and light, sepia or dark colors.
+- **Downloads** (**⌥⌘L**, or the arrow in the toolbar): the list opens by itself when a download starts, with size, speed and time left, and the toolbar button fills up as a ring. **Click a file to show it in Finder**; cancel or try again from the same list. It is kept after a restart, except for private windows.
 - **Task Manager** (**⌥⌘T**): memory and CPU of every tab, with **Sleep Tab** and **Free Memory Now**.
 
 ### Two pages at once, and everything one shortcut away
@@ -144,8 +145,8 @@ The tools come in three levels:
 
 | Level | Tools |
 |---|---|
-| Read | `tabs_list`, `page_read`, `page_snapshot`, `page_find`, `screenshot`, `history_search`, `favorites_list` |
-| Read & control | Everything in Read, plus `tab_open`, `tab_select`, `tab_close`, `navigate`, `click`, `type`, `select_option`, `press_key`, `scroll`, `wait_for`, `export_markdown`, `handle_dialog` (answers a page's alert / confirm / prompt — the page is paused until then, and other tools say so instead of hanging), `upload_file` (puts a local video/image/audio/pdf into an upload field without the file dialog; hidden files and other types are refused) |
+| Read | `tabs_list`, `page_read`, `page_snapshot`, `page_find`, `page_extract` (lists and prices as JSON, by CSS selector), `page_requests` (what the page loaded and how long it took), `screenshot`, `history_search`, `favorites_list` |
+| Read & control | Everything in Read, plus `tab_open`, `tab_select`, `tab_close`, `navigate`, `click`, `type`, `fill_form` (many fields in one call), `select_option`, `press_key`, `scroll`, `wait_for` (text, element, gone, address), `export_markdown`, `handle_dialog` (answers a page's alert / confirm / prompt — the page is paused until then, and other tools say so instead of hanging), `upload_file` (puts a local video/image/audio/pdf into an upload field without the file dialog; hidden files and other types are refused) |
 | Mouse & keyboard (opt-in) | `mouse_click` (also `points` for many clicks, `hold_ms` to press and hold), `mouse_move`, `mouse_drag`, `mouse_scroll`, `keyboard_type`. With it on, `click` / `type` / `press_key` also send real events. `screenshot` can zoom with `region` or `ref` |
 | Script (opt-in) | `run_js` |
 
@@ -177,6 +178,7 @@ The tools come in three levels:
 | ⌥⌘R | Reader view | ⌥⌘T | Task Manager |
 | ⌃⌘M | Mute tab | ⌃⌘P | Picture in Picture |
 | ⌥⌘P · ⌥⌘O | Passwords · authenticator codes | ⌥⌘I | Web Inspector |
+| ⌥⌘L | Downloads | | |
 
 The in-app **Guide** (Help → Tern Guide) explains every feature in Thai and English.
 
@@ -236,6 +238,7 @@ Sources/App/          AppKit app
   Input.swift         Mouse & keyboard mode: real mouse, wheel and key events into a tab, screenshot grid
   Windows.swift       Settings, Passwords & Authenticator
   Shield.swift        Ad blocker, site panel (the lock)    Switcher.swift   Quick Switcher (⇧⌘K)
+  Downloads.swift     Downloads: progress ring, list, Show in Finder
   Tasks.swift         Task Manager (memory and CPU per tab)
   Bench.swift         Speed measurements (`make bench`)
   Codes.swift         Quick authenticator popover (toolbar shield, ⌥⌘O)
@@ -264,6 +267,8 @@ Tests/main.swift      Test runner (`make test`)
 - **แบ่งจอสองแท็บ** (⌃⌘S หรือคลิกขวาที่แท็บ → Show Beside Current Tab) ลากเส้นกลางเพื่อปรับขนาด
 - **Quick Switcher** (⇧⌘K) พิมพ์ไม่กี่ตัวอักษรเพื่อไปที่แท็บ, favorite, ประวัติ หรือสั่งคำสั่งในเมนู
 - **โหมดอ่าน** (⌥⌘R) เหลือแค่เนื้อหา ปรับขนาดตัวอักษรและสีพื้นได้
+- **รายการดาวน์โหลด** (⌥⌘L หรือปุ่มลูกศรบนแถบเครื่องมือ) เปิดขึ้นเองเมื่อเริ่มโหลด เห็นขนาด ความเร็ว และเวลาที่เหลือ **คลิกที่ไฟล์เพื่อเปิดใน Finder ทันที** ยกเลิกหรือลองใหม่ได้ และรายการยังอยู่หลังปิดเปิดแอป
+- **เครื่องมือใหม่สำหรับ AI**: กรอกฟอร์มหลายช่องในครั้งเดียว (`fill_form`) ดึงรายการหรือราคาออกมาเป็น JSON (`page_extract`) รอจนข้อความหรือปุ่มขึ้น หายไป หรือเปลี่ยนหน้า (`wait_for`) และดูว่าหน้าเว็บโหลดอะไรบ้าง ช้าตรงไหน (`page_requests`)
 - **Task Manager** (⌥⌘T) ดู RAM / CPU ของแต่ละแท็บ พร้อมปุ่ม Free Memory Now
 - **ปิดเสียงแท็บ** โดยคลิกรูปลำโพง (⌃⌘M) และ **วิดีโอลอย** Picture in Picture (⌃⌘P)
 - **แท็บหลับอัตโนมัติ** เมื่ออยู่เบื้องหลังเกิน 30 นาที เพื่อคืน RAM

@@ -63,7 +63,7 @@ final class ScriptRunner {
         if let a = s["do"] as? String { act(a, s); return DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.next() } }
         if let p = s["shot"] as? String {
             let which = s["window"] as? String ?? "browser"
-            let win: NSWindow? = which == "browser" ? w?.window : which == "peek" ? TabPeek.shared.panel : which == "codes" ? w?.codes.view.window : which == "favpop" ? w?.favPopover.view.window : which == "favorites" ? NSApp.windows.first { $0.title == "Favorites" && $0.isVisible } : NSApp.windows.first { $0.title.contains(which == "settings" ? "Settings" : "Passwords") && $0.isVisible }
+            let win: NSWindow? = which == "browser" ? w?.window : which == "peek" ? TabPeek.shared.panel : which == "codes" ? w?.codes.view.window : which == "downloads" ? w?.downloadsPanel.view.window : which == "favpop" ? w?.favPopover.view.window : which == "favorites" ? NSApp.windows.first { $0.title == "Favorites" && $0.isVisible } : NSApp.windows.first { $0.title.contains(which == "settings" ? "Settings" : "Passwords") && $0.isVisible }
             guard let target = win else { print("no window for shot"); return go() }
             Shooter.shot(target) { img in
                 if let img = img, let d = Snap.png(img) { try? d.write(to: URL(fileURLWithPath: p)); print("shot", p, img.width, img.height) }
@@ -183,6 +183,45 @@ final class ScriptRunner {
         case "mute": w?.toggleMuteCurrent()
         case "site-panel": if let b = w { b.showSitePanel(b.toolbar.address.site) }
         case "site-block": if let h = w?.current?.host { ContentBlocker.set(on: s["on"] as? Bool ?? true, host: h); w?.current?.webView?.reload() }
+        case "downloads": w?.showDownloads(nil)
+        case "downloads-list":
+            let p = w?.downloadsPanel
+            print("downloads open=\(p?.popover.isShown ?? false) key=\(w?.window?.isKeyWindow ?? false) button=\(w.map { "\($0.toolbar.downloads.look)" } ?? "")")
+            for i in Downloads.shared.items(isPrivate: w?.isPrivate ?? false) { print("  ", i.d.state.rawValue, i.d.name, "\(i.got)/\(i.total)", i.d.size, i.d.note ?? "", "|", p?.rows.first { $0.item === i }?.line ?? "-") }
+        case "quit":
+            guard let press = s["press"] as? String else { NSApp.terminate(nil); break }
+            app.asksInScript = true
+            // Timers, not the main queue: that one stands still while the question is open.
+            RunLoop.main.add(Timer(timeInterval: 1, repeats: false) { _ in
+                func buttons(_ v: NSView) -> [NSButton] { ((v as? NSButton).map { [$0] } ?? []) + v.subviews.flatMap(buttons) }
+                let all = NSApp.modalWindow?.contentView.map(buttons) ?? []
+                print("quit question", all.map { $0.title }, "→", press)
+                all.first { $0.title == press }?.performClick(nil)
+            }, forMode: .common)
+            RunLoop.main.add(Timer(timeInterval: 0.1, repeats: false) { _ in NSApp.terminate(nil) }, forMode: .common)
+        case "download-tap": if let r = w?.downloadsPanel.rows, let n = s["n"] as? Int, r.indices.contains(n) { r[n].tapFirst() }
+        case "download-click":   // the row itself, with real mouse events
+            if let r = w?.downloadsPanel.rows, let n = s["n"] as? Int, r.indices.contains(n), let win = r[n].window {
+                let p = r[n].convert(NSPoint(x: 90, y: 27), to: nil)
+                for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: win.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1).map(win.sendEvent) }
+            }
+        case "page-menu":   // right-clicks the page at x,y (from its top left) and picks the item with that title
+            guard let wv = w?.current?.webView, let win = wv.window else { break }
+            let want = s["pick"] as? String ?? ""
+            var token: NSObjectProtocol?
+            token = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { n in
+                if let t = token { NotificationCenter.default.removeObserver(t); token = nil }
+                guard let m = n.object as? NSMenu else { return }
+                print("page-menu", m.items.map { $0.title })
+                if let i = m.items.firstIndex(where: { $0.title == want }) { m.performActionForItem(at: i) }
+                m.cancelTrackingWithoutAnimation()
+            }
+            let p = wv.convert(NSPoint(x: s["x"] as? Double ?? 0, y: wv.isFlipped ? s["y"] as? Double ?? 0 : Double(wv.bounds.height) - (s["y"] as? Double ?? 0)), to: nil)
+            for t in [NSEvent.EventType.rightMouseDown, .rightMouseUp] { NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: win.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1).map(win.sendEvent) }
+        case "page-click":
+            guard let wv = w?.current?.webView, let win = wv.window else { break }
+            let p = wv.convert(NSPoint(x: s["x"] as? Double ?? 0, y: wv.isFlipped ? s["y"] as? Double ?? 0 : Double(wv.bounds.height) - (s["y"] as? Double ?? 0)), to: nil)
+            for t in [NSEvent.EventType.mouseMoved, .leftMouseDown, .leftMouseUp] { NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: win.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1).map(win.sendEvent) }
         case "close-tab": w?.closeCurrentTab()
         case "tabs":
             print("tabs", (w?.tabs ?? []).map { t in "\(t === w?.current ? "*" : "")\(t.host)\(w?.split(of: t) != nil ? "[split]" : "")\(w?.isShown(t) == true ? "[shown]" : "")\(t.isAsleep ? "[asleep]" : "")\(t.muted ? "[muted]" : "")\(t.playing ? "[playing]" : "")\(t.article ? "[article]" : "")\(t.reading ? "[reader]" : "")\(t.inPiP ? "[pip]" : "") blocked=\(t.blocked)" }.joined(separator: " | "))

@@ -68,7 +68,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(faviconChanged), name: .ternFavicon, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(downloadsChanged), name: .ternDownloads, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(favoritesChanged), name: .ternFavorites, object: nil)
-        toolbar.downloads.isHidden = Downloads.shared.items.isEmpty
+        toolbar.downloads.isHidden = popup
         holdTrafficLights()
         // Clicking into the other page of a split makes its tab the current one.
         responderWatch = w.observe(\.firstResponder) { [weak self] w, _ in
@@ -193,9 +193,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     @objc func faviconChanged(_ n: Notification) { if let k = n.object as? String { sidebar.iconChanged(k) } }
     @objc func favoritesChanged() { updateToolbar() }
     @objc func downloadsChanged() {
-        let show = !Downloads.shared.items.isEmpty
-        if toolbar.downloads.isHidden == show { toolbar.downloads.isHidden = !show; toolbar.needsLayout = true }
-        toolbar.downloads.contentTintColor = Downloads.shared.active ? .controlAccentColor : .secondaryLabelColor
+        downloadsPanel.refresh()
     }
 
     private var theme = ""
@@ -377,6 +375,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         app.sessionChanged()
     }
 
+    /// A link that opened a tab of its own only to download a file leaves an empty page behind.
+    func closeIfOnlyDownload(_ t: Tab) {
+        guard let w = t.webView, w.backForwardList.currentItem == nil, tabs.count > 1 || isPopup else { return }
+        // Not while WebKit is still handing the download over.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self, weak t] in
+            guard let self = self, let t = t, t.webView?.backForwardList.currentItem == nil, t.webView?.isLoading == false, self.tabs.count > 1 || self.isPopup else { return }
+            if t === self.current, let i = self.tabs.firstIndex(where: { $0.id == t.openerID }) { self.select(i) }
+            t.url = nil   // nothing to reopen
+            self.close(t)
+        }
+    }
+
     /// Takes a tab out of this window without closing its page (used to move it to another window).
     func detach(_ t: Tab) -> Tab? {
         guard let i = tabs.firstIndex(where: { $0 === t }) else { return nil }
@@ -517,9 +527,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         codes.toggle(from: toolbar.codes)
     }
 
-    @objc func showDownloads(_ b: NSButton) {
-        let p = NSPopover(); p.behavior = .transient; p.contentViewController = DownloadsView()
-        p.show(relativeTo: b.bounds, of: b, preferredEdge: .maxY)
+    lazy var downloadsPanel = DownloadsPanel(browser: self)
+    @objc func showDownloads(_ sender: Any?) {
+        window?.makeKeyAndOrderFront(nil)
+        showDownloadsButton()
+        downloadsPanel.toggle(from: toolbar.downloads)
+    }
+    /// Small popup windows only have the button once they need it.
+    func showDownloadsButton() {
+        guard toolbar.downloads.isHidden else { return }
+        toolbar.downloads.isHidden = false; toolbar.needsLayout = true; toolbar.layoutSubtreeIfNeeded()
     }
 
     // MARK: menus
@@ -552,6 +569,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         add("Copy Page as Markdown", #selector(copyMarkdown), "", "doc.on.clipboard")
         add("Print…", #selector(printPage), "⌘P", "printer")
         m.addItem(.separator())
+        add("Downloads", #selector(showDownloads(_:)), "⌥⌘L", "arrow.down.circle")
         add("History", #selector(showHistory), "⌘Y", "clock")
         add("Passwords", #selector(AppDelegate.showWallet), "⌥⌘P", "key", target: app)
         add("Authenticator Codes", #selector(showCodes(_:)), "⌥⌘O", "lock.shield")

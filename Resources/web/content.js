@@ -524,16 +524,88 @@
     return `scroll ${Math.round(scrollY)}/${Math.max(0, document.documentElement.scrollHeight - innerHeight)} px`;
   }
 
-  async function waitFor({ text, ms }) {
-    const limit = Math.min(+ms || (text ? 15000 : 1000), 15000);
-    const end = Date.now() + limit;
-    if (!text) { await new Promise((r) => setTimeout(r, limit)); return `waited ${limit} ms`; }
-    const q = String(text).toLowerCase();
-    while (Date.now() < end) {
-      if ((document.body?.innerText || '').toLowerCase().includes(q)) return `"${text}" is on the page`;
-      await new Promise((r) => setTimeout(r, 250));
+  /// One look for wait_for (Tern repeats it).
+  function check({ text, selector, gone }) {
+    let all = [];
+    if (selector) { try { all = [...document.querySelectorAll(selector)]; } catch (e) { return { error: `Not a valid CSS selector: ${selector}` }; } }
+    if (!document.body) return { ok: false };
+    const seen = [];
+    if (text) seen.push(document.body.innerText.toLowerCase().includes(String(text).toLowerCase()));
+    if (selector) seen.push(all.some(visible));
+    return { ok: seen.every((x) => x !== !!gone) };
+  }
+
+  /// Fills one field and makes sure the page kept the value.
+  function fillField(ref, value) {
+    const el = byRef(ref), role = roleOf(el);
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') throw new Error('is disabled');
+    if (el.tagName === 'SELECT') { select({ ref, value }); return; }
+    if (/^(checkbox|radio|switch)$/.test(role)) {
+      if (!/^(true|false)$/i.test(value)) throw new Error(`is a ${role}: value must be true or false`);
+      const on = () => ('checked' in el ? el.checked : el.getAttribute('aria-checked') === 'true'), want = /^true$/i.test(value);
+      if (on() === want) return;
+      if (role === 'radio' && !want) throw new Error('is a radio button: choose another one instead');
+      el.click();   // a click, not .checked: React and others listen for it
+      if ('checked' in el && on() !== want) throw new Error('did not change when clicked');
+      return;
     }
-    throw new Error(`"${text}" did not appear within ${limit / 1000} s`);
+    if (editorOf(el) || el.isContentEditable) throw new Error('is a rich-text or code editor: use type');
+    if (el.tagName === 'INPUT' && /^(file|submit|button|reset|image)$/.test(el.type)) throw new Error(`is a ${el.type} input: use ${el.type === 'file' ? 'upload_file' : 'click'}`);
+    if (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') throw new Error(`is a ${role}, not a field`);
+    if (el.readOnly) throw new Error('is read-only: click it to open its picker');
+    el.focus();
+    setValue(el, value);
+    if (value && !el.value) throw new Error(`did not accept the value${{ date: ' (use YYYY-MM-DD)', time: ' (use HH:MM)', 'datetime-local': ' (use YYYY-MM-DDTHH:MM)', month: ' (use YYYY-MM)', number: ' (digits only)' }[el.type] || ''}`);
+    el.blur();
+  }
+  function fillForm({ fields }) {
+    const errors = [];
+    let filled = 0;
+    for (const f of fields) { try { fillField(f.ref, String(f.value)); filled++; } catch (e) { errors.push(/^Element /.test(e.message) ? e.message : `${f.ref} ${e.message}`); } }
+    return { filled, errors };
+  }
+
+  /// Data by CSS selectors, as JSON text.
+  function extract({ rows, fields, limit = 100, max = 20000 }) {
+    const all = (root, sel) => { try { return [...root.querySelectorAll(sel)]; } catch (e) { throw new Error(`Not a valid CSS selector: ${sel}`); } };
+    const read = (el, attr) => {
+      if (!el) return null;
+      if (!attr) return String(el.innerText ?? el.textContent ?? '').replace(/[ \t ]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+      if (attr === 'value' && 'value' in el) return el.type === 'password' ? '(hidden)' : el.value;
+      if (attr === 'href' || attr === 'src') return el.hasAttribute(attr) ? String(typeof el[attr] === 'string' ? el[attr] : el.getAttribute(attr)) : null;
+      return el.getAttribute(attr);
+    };
+    const specs = Object.keys(fields).sort().map((k) => {
+      const m = /^(.*?)(?:@([\w:-]+))?$/s.exec(fields[k].trim()), many = k.endsWith('[]');
+      return { name: many ? k.slice(0, -2) : k, many, sel: m[1].trim(), attr: m[2] || '' };
+    });
+    const one = (root) => {
+      const o = {};
+      for (const { name, many, sel, attr } of specs) {
+        const els = sel ? all(root, sel) : root === document ? [document.body] : [root];
+        o[name] = many ? els.slice(0, limit).map((e) => read(e, attr)) : read(els[0], attr);
+      }
+      return o;
+    };
+    if (!rows) { const s = JSON.stringify(one(document)); if (s.length > max * 2) throw new Error(`That is ${s.length} characters: use narrower selectors or a smaller limit`); return s; }
+    const els = all(document, rows);
+    if (!els.length) return `[]\nNothing on the page matches ${rows}`;
+    const out = [];
+    let size = 0;
+    for (const e of els.slice(0, limit)) { const s = JSON.stringify(one(e)); if (out.length && size + s.length > max) break; out.push(s); size += s.length; }
+    return `[${out.join(',\n')}]` + (out.length < els.length ? `\n${out.length} of ${els.length} rows` : '');
+  }
+
+  /// The browser's own list of what the page loaded; nothing is hooked, so pages can't tell.
+  function requests({ filter = '', type = '', limit = 50 }) {
+    const kinds = { fetch: 'api', xmlhttprequest: 'api', beacon: 'api', script: 'script', css: 'css', link: 'css', img: 'img', image: 'img' };
+    const all = [...performance.getEntriesByType('navigation'), ...performance.getEntriesByType('resource')];
+    const url = (s) => { try { const u = new URL(s); const q = [...new Set(u.searchParams.keys())].map((k) => k + '=…').join('&'); return clean(u.origin + u.pathname, 200) + (q ? '?' + clean(q, 80) : ''); } catch (e) { return clean(s, 100); } };
+    const list = all.map((e) => ({ e, kind: e.entryType === 'navigation' ? 'page' : kinds[e.initiatorType] || 'other' }))
+      .filter(({ e, kind }) => (!type || kind === type) && (!filter || e.name.toLowerCase().includes(filter.toLowerCase())));
+    const shown = list.slice(-limit).map(({ e, kind }) => `${kind} ${Math.round(e.duration)}ms ${e.transferSize ? Math.max(1, Math.round(e.transferSize / 1024)) + 'KB' : '?KB'} ${url(e.name)}`);
+    const notes = [list.length > shown.length ? `${shown.length} of ${list.length}` : '', all.length >= 250 ? 'the browser keeps only the first 250 or so' : '', shown.some((s) => s.includes(' ?KB ')) ? '?KB = cached, or the other site does not share it' : ''].filter(Boolean);
+    return (shown.join('\n') || 'No matching requests.') + (notes.length ? `\n(${notes.join(' · ')})` : '');
   }
 
   // Markdown: Readability for the main article, Turndown (+GFM tables) to convert.
@@ -752,5 +824,5 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hello, { once: true }); else hello();
   }
 
-  window.__tern = { pip, reader, frameText, fileTarget, fileCount, pick, elementInfo, kit, fill, fillOTP, rectOf, uncover, at, prepareType, focusEditor, editorText, richText, snapshot, find, click, type, select, press, scroll, waitFor, markdown, pageMetrics, hideFixed, prepareCapture, scan };
+  window.__tern = { pip, reader, frameText, fileTarget, fileCount, pick, elementInfo, kit, fill, fillOTP, rectOf, uncover, at, prepareType, focusEditor, editorText, richText, snapshot, find, click, type, select, press, scroll, check, fillForm, extract, requests, markdown, pageMetrics, hideFixed, prepareCapture, scan };
 })();

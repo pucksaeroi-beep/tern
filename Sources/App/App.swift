@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var browsers: [BrowserWindowController] = []
     weak var lastKey: BrowserWindowController?
     let scripted = ProcessInfo.processInfo.environment["TERN_SCRIPT"] != nil
+    var asksInScript = false   // a scripted run that tests the question itself
     lazy var automation = Automation(app: self)
     var mcpServer: MCPServer?
     var mcpError: String?
@@ -50,7 +51,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !hasVisibleWindows { newWindow(isPrivate: false) }
         return true
     }
-    func applicationWillTerminate(_ n: Notification) { saveSessionNow(); History.shared.flush() }
+    func applicationShouldTerminate(_ s: NSApplication) -> NSApplication.TerminateReply {
+        let n = Downloads.shared.running().count
+        guard n > 0, !scripted || asksInScript else { return .terminateNow }
+        var quit = false
+        alert(n == 1 ? "A download is still running" : "\(n) downloads are still running", "Quitting Tern stops \(n == 1 ? "it" : "them").", buttons: ["Keep Downloading", "Quit Anyway"], style: .warning) { quit = $0 == 1 }
+        return quit ? .terminateNow : .terminateCancel
+    }
+    func applicationWillTerminate(_ n: Notification) { Downloads.shared.stopAll(); saveSessionNow(); History.shared.flush() }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         if !launched { pendingURLs += urls; return }
@@ -103,7 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func windowClosed(_ w: BrowserWindowController) {
         browsers.removeAll { $0 === w }
-        if !browsers.contains(where: { $0.isPrivate }) { Web.shared.dropPrivateStore() }
+        if !browsers.contains(where: { $0.isPrivate }) { Web.shared.dropPrivateStore(); Downloads.shared.dropPrivate() }
         sessionChanged()
     }
 
@@ -418,7 +426,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         tools.addItem(.separator())
         add(tools, "Task Manager", #selector(showTasks), "t", [.command, .option], target: self)
         add(tools, "AI Access (MCP)…", #selector(showAISettings), target: self)
-        add(tools, "Downloads Folder", #selector(openDownloadsFolder), "l", [.command, .option], target: self)
+        add(tools, "Downloads", #selector(BrowserWindowController.showDownloads(_:)), "l", [.command, .option])
+        add(tools, "Open Downloads Folder", #selector(openDownloadsFolder), target: self)
 
         let win = sub("Window")
         add(win, "Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")
